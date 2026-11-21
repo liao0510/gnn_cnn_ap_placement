@@ -1,8 +1,10 @@
-"""Coverage, signed satisfaction gains, and new-AP mesh connection rewards."""
+"""Coverage/satisfaction/load gains and the existing new-AP mesh join bonus."""
 import numpy as np
 import config
 import config_radio as radio
 from method.Cal_SNR import as_numpy
+from training_method.Load_balance import load_balance_score, validate_client_cap
+from training_method.Sinr_margin import sinr_margin_score, margin_parameters
 
 
 def new_ap_connected_to_mesh(mesh_adjacency, previous_in_mesh):
@@ -23,10 +25,10 @@ def new_ap_connected_to_mesh(mesh_adjacency, previous_in_mesh):
 
 
 def calculate_reward(coverage, prev_coverage, allocation_results, new_ap_connected,
-                     prev_allocation_results, reward_settings=None):
+                     prev_allocation_results, reward_settings=None, *, channel_cfg=None, mac_efficiency=None):
     if not isinstance(new_ap_connected, (bool, np.bool_)):
         raise ValueError('new_ap_connected must be a boolean, not a mesh connectivity ratio')
-    settings = config.reward_settings() if reward_settings is None else reward_settings
+    settings = config.reward_settings(reward_settings)
     if settings['COVERAGE_GAIN_SCALE'] <= 0 or settings['THROUGHPUT_GAIN_SCALE'] <= 0:
         raise ValueError('Reward gain scales must be positive')
     coverage_gain = float(coverage - prev_coverage)
@@ -36,12 +38,39 @@ def calculate_reward(coverage, prev_coverage, allocation_results, new_ap_connect
     cov = float(np.clip(coverage_gain / settings['COVERAGE_GAIN_SCALE'], -1, 1))
     thr = float(np.clip(throughput_gain / settings['THROUGHPUT_GAIN_SCALE'], -1, 1))
     conn = float(new_ap_connected)
+    cap = validate_client_cap(settings['LOAD_BALANCE_CLIENT_CAP'])
+    weight = float(settings['LOAD_BALANCE_REWARD_WEIGHT'])
+    if not np.isfinite(weight) or weight < 0:
+        raise ValueError('LOAD_BALANCE_REWARD_WEIGHT must be finite and nonnegative')
+    # Record the actual metric even in a zero-weight ablation. Historical
+    # three-objective callers could pass only satisfaction ratios.
+    def balance_for(rows):
+        if not weight and any('ap' not in row or 'demand_mbps' not in row for row in rows):
+            return 0.0
+        return load_balance_score(rows, cap)
+    balance = balance_for(allocation_results)
+    previous_balance = balance_for(prev_allocation_results)
+    balance_gain = balance - previous_balance
+    margin_parameters(settings)
+    margin_weight = float(settings['SINR_MARGIN_REWARD_WEIGHT'])
+    if not np.isfinite(margin_weight) or margin_weight < 0:
+        raise ValueError('SINR_MARGIN_REWARD_WEIGHT must be finite and nonnegative')
+    def margin_for(rows):
+        required = ('ap', 'demand_mbps', 'ru_tones', 'time_fraction', 'sinr_db')
+        if not margin_weight and any(any(key not in row for key in required) for row in rows):
+            return 0.0  # Historical synthetic callers lack physical allocations.
+        return sinr_margin_score(rows, channel_cfg, mac_efficiency, settings)
+    margin = margin_for(allocation_results)
+    margin_gain = margin - margin_for(prev_allocation_results)
     reward = (settings['COVERAGE_REWARD_WEIGHT'] * cov
               + settings['THROUGHPUT_REWARD_WEIGHT'] * thr
-              + settings['CONNECTIVITY_REWARD_WEIGHT'] * conn)
+              + settings['CONNECTIVITY_REWARD_WEIGHT'] * conn
+              + weight * balance_gain + margin_weight * margin_gain)
     return float(reward), {'coverage': cov, 'coverage_gain': coverage_gain,
                            'throughput': thr, 'throughput_gain': throughput_gain,
-                           'connectivity': conn}
+                           'connectivity': conn, 'load_balance': balance_gain,
+                           'load_balance_score': balance, 'sinr_margin': margin_gain,
+                           'sinr_margin_score': margin}
 
 
 def mesh_rssi_map(rssi_maps, in_mesh, shape=None):

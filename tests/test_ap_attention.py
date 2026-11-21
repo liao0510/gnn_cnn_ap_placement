@@ -4,7 +4,7 @@ import numpy as np
 import tensorflow as tf
 
 tf.config.set_visible_devices([], 'GPU')
-from training_method.AP_attention import SpatialAPAttention
+from networks.gnn_cnn_attention.ap_attention import SpatialAPAttention
 from training_method.Network_state import build_state, NODE_FEATURES
 from training_method.Network_environment import run_network_environment
 from training_method.Network_policy import placement_mask, masked_log_probabilities

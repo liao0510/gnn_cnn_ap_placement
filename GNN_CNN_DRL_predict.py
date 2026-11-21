@@ -9,10 +9,15 @@ import config_radio as radio
 from method.Cal_average_gpu import Cal_db_gpu
 from method.Cal_SNR import as_numpy
 from method.Graph_visualize import plot_prediction_results
-from training_method.GNN_CNN_Network import build_network
+from networks.factory import build_network
+from networks.catalog import snapshot_spec
+from training_method.State_schema import state_spec
 from training_method.Network_policy import build_policy_model, masked_log_probabilities, placement_mask
 from training_method.Network_environment import run_network_environment
-from training_method.Network_state import build_state, CNN_CHANNELS, NODE_FEATURES
+from training_method.Network_state import build_state
+from training_method.Load_balance import load_balance_score
+from training_method.Sinr_margin import sinr_margin_score, margin_rows
+from training_method.AP_context_features import ap_interference_harm
 from training_method.Network_reward import (mesh_rssi_map, coverage_score, calculate_reward,
                                             new_ap_connected_to_mesh)
 from training_method.Experiment import latest_model, model_snapshot, project_path, validate_model_snapshot
@@ -34,10 +39,11 @@ def run_prediction(model_path=None):
     if not model_path.is_file():
         raise FileNotFoundError(model_path)
     saved = model_snapshot(model_path)
-    validate_model_snapshot(saved)
+    validate_model_snapshot(saved, require_selected=False)
+    print(f'Model architecture: {snapshot_spec(saved)["label"]} | {snapshot_spec(saved)["module"]}')
     radio_settings = saved['radio']
     training_settings = saved['training']
-    reward_settings = {key: training_settings[key] for key in config.reward_settings()}
+    reward_settings = config.reward_settings(training_settings)
     cfg = radio.channel_config(radio_settings)
     map_path = project_path(settings['PREDICT_MAP_PATH'])
     with map_path.open(encoding='utf-8') as stream:
@@ -73,7 +79,7 @@ def run_prediction(model_path=None):
                else [float(value) for value in settings['PREDICT_CLIENT_DEMANDS']])
     if len(demands) != client_count or any(not np.isfinite(value) or value < 0 for value in demands):
         raise ValueError('Provide one finite nonnegative demand per client')
-    model = build_network(CNN_CHANNELS, NODE_FEATURES)
+    model = build_network(snapshot=saved)
     model.load_weights(str(model_path))
     policy = build_policy_model(model)
     if settings['PRINT_PREDICTION_MODEL_SUMMARY']:
@@ -98,7 +104,8 @@ def run_prediction(model_path=None):
         state = build_state(walls, forbidden, aps, clients, demands, total,
                             net, step, ap_count, settings['MAX_NODES'],
                             feature_settings=training_settings,
-                            grid_size_meters=radio_settings['GRID_SIZE_METERS'])
+                            grid_size_meters=radio_settings['GRID_SIZE_METERS'],
+                            channel_cfg=cfg, mac_efficiency=radio_settings['MAC_EFFICIENCY'])
         inputs = [state[key][None] for key in ('map', 'nodes', 'adjacency', 'mask')]
         available = placement_mask(walls, forbidden, aps + clients)
         logits, value = policy(inputs, training=False)
@@ -115,7 +122,8 @@ def run_prediction(model_path=None):
         total = mesh_rssi_map(maps, net['in_mesh'], walls.shape)
         coverage = coverage_score(total, threshold, walls == 0)
         reward, parts = calculate_reward(coverage, previous_coverage, net['allocation_results'],
-                                         new_ap_connected, previous_allocations, reward_settings)
+                                         new_ap_connected, previous_allocations, reward_settings,
+                                         channel_cfg=cfg, mac_efficiency=radio_settings['MAC_EFFICIENCY'])
         history.append({'step': step + 1, 'position': position, 'coverage': coverage,
                         'mesh_connectivity': net['mesh_connectivity'],
                         'new_ap_connected': new_ap_connected,
@@ -126,7 +134,9 @@ def run_prediction(model_path=None):
         print(f'AP {step + 1}/{ap_count}: {position}, edges={len(net["mesh_edges"])}, '
               f'coverage={coverage:.1%}, conn={parts["connectivity"]:.0f}, reward={reward:.4f}')
     report = json_safe({'environment_version': config.ENVIRONMENT_VERSION,
+                       'state_features': state_spec(snapshot=saved),
                        'model_architecture': saved['model_architecture'],
+                       'model_module': snapshot_spec(saved)['module'],
                        'model_path': str(model_path), 'map_path': str(map_path),
                        'seed': settings['PREDICT_RANDOM_SEED'], 'training_run_id': saved['run_id'],
                        'ap_positions': aps, 'client_positions': clients, 'client_demands': demands,
@@ -143,6 +153,15 @@ def run_prediction(model_path=None):
                                        'constant_power_spectral_density': True,
                                        'ofdma_scheduler': radio_settings['OFDMA_SCHEDULER'],
                                        'equal_ru_sizes': True, 'demand_reclaims_idle_rus': False},
+                       'load_balance': load_balance_score(
+                           net['allocation_results'], reward_settings['LOAD_BALANCE_CLIENT_CAP']),
+                       'load_balance_client_cap': reward_settings['LOAD_BALANCE_CLIENT_CAP'],
+                       'sinr_margin': sinr_margin_score(net['allocation_results'], cfg,
+                           radio_settings['MAC_EFFICIENCY'], reward_settings),
+                       'client_margin_details': margin_rows(net['allocation_results'], cfg,
+                           radio_settings['MAC_EFFICIENCY'], reward_settings),
+                       'ap_interference_harm': ap_interference_harm(net, len(aps), cfg),
+                       'reward_settings': reward_settings,
                        'history': history, 'network': net})
     output = project_path(settings['PREDICT_OUTPUT_DIR'])
     output.mkdir(parents=True, exist_ok=True)

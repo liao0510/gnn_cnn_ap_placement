@@ -2,6 +2,8 @@
 import json
 import numpy as np
 import config_radio as radio
+from training_method.Load_balance import validate_client_cap
+from training_method.Sinr_margin import margin_parameters
 from method.Cal_average_gpu import Cal_db_gpu
 from training_method.Deployment import read_floorplan, evaluate_deployment
 from training_method.Experiment import project_path
@@ -9,6 +11,8 @@ from training_method.Experiment import project_path
 
 def prepare_validation(files, settings):
     """Use a private RNG, so validation cannot consume training random draws."""
+    validate_client_cap(settings.get('LOAD_BALANCE_CLIENT_CAP', 2))
+    margin_parameters(settings)
     rng = np.random.default_rng(settings['VALIDATION_RANDOM_SEED'])
     files = sorted(path.resolve() for path in files)
     directory = settings['VALIDATION_MAP_DIR']
@@ -45,6 +49,11 @@ def prepare_validation(files, settings):
                 'selection': 'mean final weighted objective; strict improvement; earliest wins ties',
                 'weights': {key: settings[key] for key in (
                     'COVERAGE_REWARD_WEIGHT', 'THROUGHPUT_REWARD_WEIGHT', 'CONNECTIVITY_REWARD_WEIGHT')}}
+    manifest['weights']['LOAD_BALANCE_REWARD_WEIGHT'] = settings.get('LOAD_BALANCE_REWARD_WEIGHT', 0.0)
+    manifest['load_balance_client_cap'] = settings.get('LOAD_BALANCE_CLIENT_CAP', 2)
+    manifest['weights']['SINR_MARGIN_REWARD_WEIGHT'] = settings.get('SINR_MARGIN_REWARD_WEIGHT', 0.0)
+    manifest['sinr_margin_parameters'] = dict(zip(('target_db', 'deficit_scale_db', 'at_target_score'),
+                                                 margin_parameters(settings)))
     return training_files, manifest
 
 
@@ -71,7 +80,9 @@ def evaluate_validation(policy, manifest, settings, radio_settings):
     # With zero clients the throughput term is zero, never an artificial 100%.
     metrics['score'] = (settings['COVERAGE_REWARD_WEIGHT'] * metrics['coverage']
                         + settings['THROUGHPUT_REWARD_WEIGHT'] * (metrics['mean_satisfaction'] or 0.0)
-                        + settings['CONNECTIVITY_REWARD_WEIGHT'] * metrics['mesh_connectivity'])
+                        + settings['CONNECTIVITY_REWARD_WEIGHT'] * metrics['mesh_connectivity']
+                        + settings.get('LOAD_BALANCE_REWARD_WEIGHT', 0.0) * (metrics['load_balance'] or 0.0)
+                        + settings.get('SINR_MARGIN_REWARD_WEIGHT', 0.0) * (metrics['sinr_margin'] or 0.0))
     if not np.isfinite(metrics['score']):
         raise ValueError('Validation score must be finite')
     return metrics, trials

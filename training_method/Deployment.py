@@ -7,6 +7,8 @@ from training_method.Network_policy import masked_log_probabilities, placement_m
 from training_method.Network_reward import mesh_rssi_map, coverage_score
 from training_method.Network_state import build_state
 from training_method.Prediction_analysis import final_metrics
+from training_method.Sinr_margin import margin_rows
+from training_method.AP_context_features import ap_interference_harm
 
 
 def json_safe(value):
@@ -59,7 +61,8 @@ def evaluate_deployment(walls, forbidden, clients, demands, ap_count, simulator,
             state = build_state(walls, forbidden, aps, clients, demands, total,
                                 net, step, ap_count, max_nodes,
                                 feature_settings=feature_settings,
-                                grid_size_meters=radio_settings['GRID_SIZE_METERS'])
+                                grid_size_meters=radio_settings['GRID_SIZE_METERS'],
+                                channel_cfg=cfg, mac_efficiency=radio_settings['MAC_EFFICIENCY'])
             inputs = [state[key][None] for key in ('map', 'nodes', 'adjacency', 'mask')]
             logits, _ = policy(inputs, training=False)
             log_probs = masked_log_probabilities(logits, available[None]).numpy()
@@ -72,8 +75,14 @@ def evaluate_deployment(walls, forbidden, clients, demands, ap_count, simulator,
                                       mac_efficiency=radio_settings['MAC_EFFICIENCY'])
         total = mesh_rssi_map(maps, net['in_mesh'], walls.shape)
     coverage = coverage_score(total, radio_settings['COVERAGE_THRESHOLD_DBM'], walls == 0)
-    return json_safe({'ap_positions': aps, 'metrics': final_metrics(coverage, net),
+    cap = (feature_settings or {}).get('LOAD_BALANCE_CLIENT_CAP', 2)
+    diagnostics = margin_rows(net['allocation_results'], cfg, radio_settings['MAC_EFFICIENCY'], feature_settings)
+    return json_safe({'ap_positions': aps, 'metrics': final_metrics(coverage, net, cap,
+                          cfg=cfg, mac_efficiency=radio_settings['MAC_EFFICIENCY'], settings=feature_settings),
                       'mesh_edges': net['mesh_edges'], 'mesh_components': net['mesh_components'],
-                      'in_mesh': net['in_mesh'], 'allocation_results': net['allocation_results']})
+                      'in_mesh': net['in_mesh'],
+                      'ap_interference_harm': ap_interference_harm(net, len(aps), cfg),
+                      'allocation_results': [dict(row, **extra) for row, extra in
+                                             zip(net['allocation_results'], diagnostics)]})
 
 

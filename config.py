@@ -1,10 +1,36 @@
 """AP/client placement settings. Physical and OFDMA settings: config_radio.py."""
 ENVIRONMENT_VERSION = 'ap_mesh_snr_access_sinr_ofdma_v2'
-MODEL_ARCHITECTURE = 'gnn_cnn_client_ap_attention_v4'
+# 訓練使用的模型入口：只需修改 MODEL_MODULE，架構版本由 catalog 自動取得。
+# 'networks.cnn_network.network'          : 原有 CNN-only
+# 'networks.gnn_network.network'          : 原有 GNN-only
+# 'networks.gnn_cnn_attention.network'    : 原有完整 CNN+GNN+AP/client attention
+# 'networks.gnn_cnn_network.network'      : 輕量 CNN+GNN，無 attention
+# 'networks.gnn_cnn_multiscale.network'   : GNN 特徵提早融合到多尺度 CNN（預設）
+# 'networks.gnn_cnn_bidirectional.network': CNN→GNN→CNN 雙向融合＋逐對 AP/client 鏈路特徵（新增）
+# 'networks.transformer_network.network' : patch/node Transformer 比較模型
+MODEL_MODULE = 'networks.gnn_cnn_multiscale.network'  # GNN 格點特徵提早進入多尺度 CNN。
+TRAIN_MODEL_MODULES = ['networks.cnn_network.network',
+                       'networks.gnn_network.network',
+                       'networks.gnn_cnn_multiscale.network',
+                       'networks.gnn_cnn_bidirectional.network',
+                       'networks.transformer_network.network']  # None：直接執行 train 只跑 MODEL_MODULE；批次比較可填模型入口 list。
+# 例如 ['networks.gnn_cnn_multiscale.network', 'networks.gnn_cnn_bidirectional.network']
+# residual_demand_v1：原有 15 維；sinr_gap_v2：新增 6 個 client 欄位，共 21 維。
+# sinr_margin_v4：35 維，新增負載、干擾損失、AP 距離、需求 SINR 與正負餘裕。
+# 舊實驗仍可選 residual_demand_v1 / sinr_gap_v2，依快照重建，不改寫舊權重。
+# 雙向模型開啟逐對鏈路時，v2→link_relation_v3，v4→link_margin_v5。
+STATE_FEATURE_VERSION = 'sinr_margin_v4'
+BIDIRECTIONAL_LINK_FEATURES = True
+ACCESS_SINR_GAP_SCALE_DB = 40.0  # 接入缺口 / 此固定尺度，clip 至 [0, 1]。
+DEMAND_SINR_GAP_SCALE_DB = 40.0  # Demand 缺口 / 此固定尺度，clip 至 [0, 1]。
+AP_CLIENT_COUNT_SCALE = 10.0    # AP 服務人數 / 此固定值；不截斷，保留超過 10 人的差別。
+AP_DISTANCE_SCALE_METERS = 20.0 # 公尺座標、最近 AP 距離及逐對距離的固定尺度；不依情境縮放。
+INTERFERENCE_LOSS_SCALE_DB = 40.0 # 移除單一干擾 AP 後的 SINR 改善 / 此值；不截斷。
+SINR_MARGIN_FEATURE_SCALE_DB = 40.0 # 所需 SINR 與帶正負號餘裕的固定尺度；不截斷。
 MAP_DIR = 'maps_200_200'
 EPISODES = 2000
 LR = 0.0003                     # PPO 的 Adam learning rate。
-GAMMA = 0.85                    # 折扣率：越接近 1，越重視後續 AP 的 reward。
+GAMMA = 0.99                    # 折扣率：越接近 1，越重視後續 AP 的 reward。
 N_CLIENT = 10
 AP_AMOUNT = 5                    # Total APs, all placed by the policy.
 CLIENT_DEMAND = 100.0
@@ -33,8 +59,15 @@ VALIDATION_MAP_DIR = None       # None: 自動保留部分地圖；也可指定�
 VALIDATION_MAP_FRACTION = 0.2    # 自動保留地圖比例；只有一張圖時使用不同的固定 clients。
 BEST_MODEL_FILENAME = 'best_model.keras'
 COVERAGE_REWARD_WEIGHT = 0.2
-THROUGHPUT_REWARD_WEIGHT = 0.7
+THROUGHPUT_REWARD_WEIGHT = 0.45
 CONNECTIVITY_REWARD_WEIGHT = 0.1
+LOAD_BALANCE_REWARD_WEIGHT = 0.15  # 第四個正式 objective。
+LOAD_BALANCE_CLIENT_CAP = 2       # L=sum(min(每AP正需求連線人數, 此值))/全部正需求client數。
+                                # 未關聯client保留分母；不限制實際關聯或修改RU排程。
+SINR_MARGIN_REWARD_WEIGHT = 0.10 # 第五項 Q；五項權重總和為 1。設 0 可做 objective 消融。
+SINR_MARGIN_TARGET_DB = 3.0     # B：滿足目前 RU/demand 的 SINR 後，再多 3 dB 才得 1。
+SINR_MARGIN_DEFICIT_SCALE_DB = 40.0 # G：負餘裕扣分尺度，缺 G dB 時為 0；先沿用 40 dB。
+SINR_MARGIN_AT_TARGET_SCORE = 0.8 # 剛好達標得 0.8；未連線/資源不可能達標得 0。
 COVERAGE_GAIN_SCALE = 1.0        # 直接使用 coverage 比例增量；不再於 +25% 時飽和。
 THROUGHPUT_GAIN_SCALE = 1.0      # 直接使用達成率增量；仍保留正負號與原本 conn/gamma。
 # 需求熱圖是輸入特徵，不改變原始 demand、AP-client SINR 或 RU 分配。
@@ -62,9 +95,35 @@ PRINT_PREDICTION_MODEL_SUMMARY = False
 
 
 def snapshot():
-    return {key: value for key, value in globals().items() if key.isupper()}
+    from networks.catalog import model_spec
+    result = {key: value for key, value in globals().items() if key.isupper()}
+    result['MODEL_ARCHITECTURE'] = model_spec(MODEL_MODULE)['architecture']
+    if MODEL_MODULE == 'networks.gnn_cnn_bidirectional.network' and BIDIRECTIONAL_LINK_FEATURES:
+        if STATE_FEATURE_VERSION == 'sinr_margin_v4':
+            result['STATE_FEATURE_VERSION'] = 'link_margin_v5'
+        elif STATE_FEATURE_VERSION == 'sinr_gap_v2':
+            result['STATE_FEATURE_VERSION'] = 'link_relation_v3'
+    return result
 
 
-def reward_settings():
-    return {key: value for key, value in snapshot().items()
-            if key.endswith('_REWARD_WEIGHT') or key.endswith('_GAIN_SCALE')}
+def __getattr__(name):
+    # 舊程式仍可讀取 config.MODEL_ARCHITECTURE；避免另外手動維護第二個選項。
+    if name == 'MODEL_ARCHITECTURE':
+        from networks.catalog import model_spec
+        return model_spec(MODEL_MODULE)['architecture']
+    raise AttributeError(name)
+
+
+def reward_settings(settings=None):
+    """Absent new weights in old snapshots remain zero (never adopt new objectives)."""
+    settings = snapshot() if settings is None else settings
+    result = {key: value for key, value in settings.items()
+              if key.endswith('_REWARD_WEIGHT') or key.endswith('_GAIN_SCALE')}
+    result['LOAD_BALANCE_REWARD_WEIGHT'] = settings.get('LOAD_BALANCE_REWARD_WEIGHT', 0.0)
+    result['LOAD_BALANCE_CLIENT_CAP'] = settings.get('LOAD_BALANCE_CLIENT_CAP', 2)
+    result['SINR_MARGIN_REWARD_WEIGHT'] = settings.get('SINR_MARGIN_REWARD_WEIGHT', 0.0)
+    for key, default in (('SINR_MARGIN_TARGET_DB', 3.0),
+                         ('SINR_MARGIN_DEFICIT_SCALE_DB', 40.0),
+                         ('SINR_MARGIN_AT_TARGET_SCORE', 0.8)):
+        result[key] = settings.get(key, default)
+    return result

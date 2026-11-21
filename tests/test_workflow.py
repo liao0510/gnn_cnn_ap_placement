@@ -46,8 +46,8 @@ class WorkflowTests(unittest.TestCase):
             self.assertTrue(all(row['ru_tones'] > 0 for row in result['network']['allocation_results']))
 
     def test_ablation_encoders_accept_new_state_shapes(self):
-        from training_method.CNN_Network import build_network as cnn
-        from training_method.GNN_Network import build_network as gnn
+        from networks.cnn_network.network import build_network as cnn
+        from networks.gnn_network.network import build_network as gnn
         inputs = [np.zeros((1, 4, 4, CNN_CHANNELS), np.float32),
                   np.zeros((1, 5, NODE_FEATURES), np.float32),
                   np.eye(5, dtype=np.float32)[None], np.ones((1, 5), np.float32)]

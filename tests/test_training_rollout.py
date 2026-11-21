@@ -187,7 +187,8 @@ class ValidationTests(unittest.TestCase):
             self.assertEqual(first, second)
             metrics = first[0]
             self.assertAlmostEqual(metrics['score'], .2 * metrics['coverage'] +
-                                   .7 * metrics['mean_satisfaction'] + .1 * metrics['mesh_connectivity'])
+                                   .45 * metrics['mean_satisfaction'] + .1 * metrics['mesh_connectivity']
+                                   + .15 * metrics['load_balance'] + .1 * metrics['sinr_margin'])
             for before, after in zip(weights, trainer.model.get_weights()):
                 np.testing.assert_array_equal(before, after)
             np.testing.assert_array_equal(before_np[1], np.random.get_state()[1])
@@ -240,6 +241,10 @@ class ValidationTests(unittest.TestCase):
                 self.assertAlmostEqual(update['coverage_ratio'], np.mean([history['coverage'][i] for i in final_indices]))
                 self.assertAlmostEqual(update['throughput_satisfaction'],
                                        np.mean([history['mean_satisfaction'][i] for i in final_indices]))
+                self.assertAlmostEqual(update['load_balance'],
+                                       np.mean([history['load_balance'][i] for i in final_indices]))
+                self.assertAlmostEqual(update['sinr_margin'],
+                                       np.mean([history['sinr_margin'][i] for i in final_indices]))
                 for row in (row for row in minibatches if row['rollout'] == update['rollout']):
                     for key in ('mean_episode_reward', 'coverage_ratio', 'throughput_satisfaction'):
                         self.assertEqual(row[key], update[key])

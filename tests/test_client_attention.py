@@ -11,7 +11,7 @@ from training_method.Network_state import (build_state, demand_density_maps, NOD
     REMAINING_DEMAND_CHANNEL, ORIGINAL_DEMAND_CHANNEL, DENSITY_CHANNELS,
     REMAINING_DEMAND_FEATURE, REMAINING_RATIO_FEATURE)
 from training_method.Network_reward import calculate_reward
-from training_method.Client_attention import SpatialClientAttention
+from networks.gnn_cnn_attention.client_attention import SpatialClientAttention
 
 
 class DemandStateTests(unittest.TestCase):
@@ -67,13 +67,15 @@ class DemandStateTests(unittest.TestCase):
     def test_one_point_zero_scales_use_signed_unclipped_fractional_gains(self):
         self.assertEqual(config.COVERAGE_GAIN_SCALE, 1.)
         self.assertEqual(config.THROUGHPUT_GAIN_SCALE, 1.)
-        reward, parts = calculate_reward(.8, .1, [{'satisfaction_ratio': .9}], True,
-                                         [{'satisfaction_ratio': .2}])
+        reward, parts = calculate_reward(.8, .1, [{'satisfaction_ratio': .9, 'demand_mbps': 100, 'ap': 0}], True,
+                                         [{'satisfaction_ratio': .2, 'demand_mbps': 100, 'ap': 0}],
+                                         dict(config.reward_settings(), SINR_MARGIN_REWARD_WEIGHT=0.))
         self.assertAlmostEqual(parts['coverage'], .7)
         self.assertAlmostEqual(parts['throughput'], .7)
-        self.assertAlmostEqual(reward, .2*.7 + .7*.7 + .1)
-        _, drop = calculate_reward(.8, .8, [{'satisfaction_ratio': .4}], True,
-                                   [{'satisfaction_ratio': .9}])
+        self.assertAlmostEqual(reward, .2*.7 + config.THROUGHPUT_REWARD_WEIGHT*.7 + .1)
+        _, drop = calculate_reward(.8, .8, [{'satisfaction_ratio': .4, 'demand_mbps': 100, 'ap': 0}], True,
+                                   [{'satisfaction_ratio': .9, 'demand_mbps': 100, 'ap': 0}],
+                                   dict(config.reward_settings(), SINR_MARGIN_REWARD_WEIGHT=0.))
         self.assertAlmostEqual(drop['throughput'], -.5)
 
 

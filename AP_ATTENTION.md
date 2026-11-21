@@ -11,7 +11,7 @@ Architecture ID: `gnn_cnn_client_ap_attention_v4`.
 
 CNN 仍有 9 個通道、每個 GNN 節點仍有 15 個特徵。精確 AP 格點圖仍保留。AP 節點原本未使用的 RU/time share 欄位（11/12，從零開始）現在填入環境實際配置；沒有改動環境配置結果。各 AP 的關聯 client 數由 GNN adjacency 與真實 client mask 計算，不依賴 demand 推估。
 
-新增 `training_method/AP_attention.py::SpatialAPAttention`，將每個候選格點直接對齊每顆有效 AP，使用：
+新增 `networks/gnn_cnn_attention/ap_attention.py::SpatialAPAttention`，將每個候選格點直接對齊每顆有效 AP，使用：
 
 - 原始 AP 精確座標、GNN 節點嵌入及 AP 所在格點的 CNN 特徵。
 - 候選點與 AP 的相對 x/y、距離平方與兩個局部範圍的接近程度。

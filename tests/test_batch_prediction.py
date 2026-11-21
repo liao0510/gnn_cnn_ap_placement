@@ -13,7 +13,7 @@ import config_radio as radio
 import GNN_CNN_DRL_predict_batch as batch
 import GNN_CNN_DRL_predict as single
 from training_method.Experiment import create_run, save_model
-from training_method.GNN_CNN_Network import build_network
+from networks.factory import build_network
 from training_method.Prediction_analysis import ANALYSIS_METRICS, final_metrics, summarize_trials
 
 
@@ -35,9 +35,9 @@ class AnalysisTests(unittest.TestCase):
 
     def test_metrics_include_failed_clients_and_exclude_zero_demand_from_fairness(self):
         network = {'allocation_results': [
-            {'throughput_mbps': 50, 'satisfaction_ratio': 0.5, 'demand_mbps': 100},
-            {'throughput_mbps': 0, 'satisfaction_ratio': 0, 'demand_mbps': 100},
-            {'throughput_mbps': 0, 'satisfaction_ratio': 1, 'demand_mbps': 0}],
+            {'throughput_mbps': 50, 'satisfaction_ratio': 0.5, 'demand_mbps': 100, 'ap': 0},
+            {'throughput_mbps': 0, 'satisfaction_ratio': 0, 'demand_mbps': 100, 'ap': -1},
+            {'throughput_mbps': 0, 'satisfaction_ratio': 1, 'demand_mbps': 0, 'ap': 0}],
             'network_summary': {'mean_satisfaction': 0.5, 'demand_met_ratio': 1/3,
                                 'total_throughput_mbps': 50, 'associated_clients': 1},
             'mesh_connectivity': 2/3, 'mesh_connected': False}
@@ -47,6 +47,7 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(metrics['associated_client_ratio'], 1/3)
         self.assertEqual(metrics['mesh_connectivity'], 2/3)
         self.assertEqual(metrics['mesh_connected'], 0)
+        self.assertEqual(metrics['load_balance'], .5)
         network['allocation_results'] = []
         self.assertIsNone(final_metrics(0.4, network)['mean_satisfaction'])
         self.assertIsNone(final_metrics(0.4, network)['satisfaction_fairness'])

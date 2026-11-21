@@ -5,6 +5,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 import config
+from networks.catalog import model_spec, snapshot_spec
+from training_method.State_schema import state_spec
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -30,8 +32,10 @@ def create_run(model_dir, prefix, model_filename, settings, radio_settings):
             break
         except FileExistsError:
             continue
-    metadata = {'schema_version': 2, 'environment_version': settings['ENVIRONMENT_VERSION'],
+    metadata = {'schema_version': 3, 'environment_version': settings['ENVIRONMENT_VERSION'],
+                'state_features': state_spec(settings),
                 'model_architecture': settings['MODEL_ARCHITECTURE'], 'run_id': run_dir.name,
+                'model_module': settings.get('MODEL_MODULE', config.MODEL_MODULE),
                 'created_at': created.isoformat(), 'timezone': 'Asia/Taipei',
                 'training': settings, 'radio': radio_settings,
                 'artifacts': {'model': model_filename, 'history': 'training_history.npz',
@@ -81,14 +85,20 @@ def model_snapshot(model_path):
     return None
 
 
-def validate_model_snapshot(snapshot):
+def validate_model_snapshot(snapshot, require_selected=True):
     """Reject weights from a different physical environment or architecture."""
     if snapshot is None or snapshot.get('environment_version') != config.ENVIRONMENT_VERSION:
         raise ValueError('Model environment is incompatible with AP-AP SNR / AP-client SINR; '
                          'retrain in the new environment. Existing model files are retained.')
-    if snapshot.get('model_architecture') != config.MODEL_ARCHITECTURE:
-        found = snapshot.get('model_architecture', 'legacy CNN')
-        raise ValueError(f'Model architecture {found} is incompatible with {config.MODEL_ARCHITECTURE}; '
+    spec = snapshot_spec(snapshot)
+    state = state_spec(snapshot=snapshot)
+    if require_selected and state['version'] != state_spec()['version']:
+        raise ValueError('Model state feature version is incompatible with current STATE_FEATURE_VERSION; '
+                         'select a matching version or retrain. Existing model files are retained.')
+    selected = model_spec(config.MODEL_MODULE)
+    if require_selected and spec['module'] != selected['module']:
+        found = spec['architecture']
+        raise ValueError(f'Model architecture {found} is incompatible with {selected["architecture"]}; '
                          'retrain using GNN_CNN_DRL_train.py. Existing model files are retained.')
 
 
@@ -111,5 +121,5 @@ def latest_model(model_dir):
     if candidates:
         return max(candidates)[2]
     raise FileNotFoundError(f'No completed {config.MODEL_ARCHITECTURE} model for '
-                            f'{config.ENVIRONMENT_VERSION} in {root}; '
+                            f'{config.ENVIRONMENT_VERSION} / {state_spec()["version"]} in {root}; '
                             'retrain using GNN_CNN_DRL_train.py in the SINR environment')

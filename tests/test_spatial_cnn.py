@@ -8,7 +8,7 @@ import tensorflow as tf
 
 tf.config.set_visible_devices([], 'GPU')
 import config
-from training_method.GNN_CNN_Network import build_network
+from networks.gnn_cnn_attention.network import build_network
 from training_method.Network_policy import build_policy_model
 from training_method.Experiment import create_run, latest_model, validate_model_snapshot
 from training_method.Network_state import CNN_CHANNELS, NODE_FEATURES

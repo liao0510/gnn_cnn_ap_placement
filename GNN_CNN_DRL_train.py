@@ -8,10 +8,10 @@ import numpy as np
 import tensorflow as tf
 import method.Cal_average_gpu as Cal_rssi
 from method.Cal_SNR import as_numpy
-from training_method.GNN_CNN_Network import build_network
+from networks.factory import build_network
 from training_method.Network_policy import build_policy_model, masked_log_probabilities, placement_mask
 from training_method.Network_environment import run_network_environment
-from training_method.Network_state import build_state, CNN_CHANNELS, NODE_FEATURES
+from training_method.Network_state import build_state
 from training_method.Network_reward import (calculate_reward, coverage_score, mesh_rssi_map,
                                             new_ap_connected_to_mesh)
 from method.Graph_visualize import plot_training_history, plot_validation_history
@@ -29,7 +29,7 @@ class APTrainer(PPOUpdater):
                 tf.config.experimental.set_memory_growth(gpu, True)
             except RuntimeError:
                 pass  # A caller may already have initialized the device.
-        self.model=build_network(CNN_CHANNELS,NODE_FEATURES)
+        self.model=build_network()
         self.policy_model=build_policy_model(self.model)
         if config.PRINT_MODEL_SUMMARY:
             self.model.summary(expand_nested=True)
@@ -39,11 +39,14 @@ class APTrainer(PPOUpdater):
         optimizer = tf.keras.optimizers.Adam(lr, epsilon=settings['PPO_ADAM_EPSILON'])
         super().__init__(self.model, self.policy_model, optimizer, settings)
         self.reward_settings=config.reward_settings()
+        self.channel_cfg=radio.channel_config()
+        self.mac_efficiency=radio.MAC_EFFICIENCY
 
     def cal_reward(self, coverage, prev_coverage, allocation_results, new_ap_connected,
                    prev_allocation_results):
         return calculate_reward(coverage, prev_coverage, allocation_results, new_ap_connected,
-                                prev_allocation_results,self.reward_settings)
+                                prev_allocation_results,self.reward_settings,
+                                channel_cfg=self.channel_cfg,mac_efficiency=self.mac_efficiency)
 
     def sample_action(self, state, action_mask):
         """Capture the masked behavior-policy probability/value BEFORE placement."""
@@ -80,6 +83,10 @@ def summarize_training_rollout(episodes):
         'coverage_ratio': float(np.mean([records[-1][0] for _, _, records in episodes])),
         'throughput_satisfaction': float(np.mean([
             records[-1][2]['mean_satisfaction'] for _, _, records in episodes])),
+        'load_balance': float(np.mean([
+            records[-1][2].get('load_balance', 0.0) for _, _, records in episodes])),
+        'sinr_margin': float(np.mean([
+            records[-1][2].get('sinr_margin', 0.0) for _, _, records in episodes])),
     }
 
 
@@ -131,6 +138,14 @@ def run_training(map_dir=None, episodes=None, model_path=None, model_dir=None):
     run_dir = create_run(model_dir, settings['RUN_PREFIX'], model_filename, settings, radio_settings)
     write_json(run_dir / 'validation_scenarios.json', validation_manifest)
     print(f'Training run: {run_dir}')
+    print(f'Model: {settings["MODEL_MODULE"]} | {settings["MODEL_ARCHITECTURE"]}')
+    print(f'State features: {settings["STATE_FEATURE_VERSION"]}')
+    print(f'Objective: {settings["COVERAGE_REWARD_WEIGHT"]:g} coverage + '
+          f'{settings["THROUGHPUT_REWARD_WEIGHT"]:g} satisfaction + '
+          f'{settings["CONNECTIVITY_REWARD_WEIGHT"]:g} mesh + '
+          f'{settings["LOAD_BALANCE_REWARD_WEIGHT"]:g} load balance '
+          f'+ {settings["SINR_MARGIN_REWARD_WEIGHT"]:g} SINR margin '
+          f'(client cap={settings["LOAD_BALANCE_CLIENT_CAP"]}, B={settings["SINR_MARGIN_TARGET_DB"]:g} dB)')
     print(f'PPO-Clip: rollout={settings["ROLLOUT_EPISODES"]} episodes, '
           f'mini-batch={settings["PPO_MINIBATCH_SIZE"]} transitions, epochs={settings["PPO_EPOCHS"]}, '
           f'microbatch={settings["TRAIN_MICROBATCH_SIZE"]} transitions')
@@ -147,6 +162,8 @@ def run_training(map_dir=None, episodes=None, model_path=None, model_dir=None):
     keys = ('episode', 'total_loss', 'actor_loss', 'critic_loss', 'rewards', 'coverage',
             'coverage_gain', 'coverage_reward', 'throughput_reward', 'connectivity', 'mesh_connectivity',
             'mean_satisfaction', 'demand_met_ratio', 'total_throughput_mbps',
+            'load_balance', 'load_balance_gain',
+            'sinr_margin', 'sinr_margin_gain',
             'value', 'advantage', 'return_target', 'actor_advantage', 'optimizer_update',
             'old_log_probability', 'entropy', 'approx_kl', 'clip_fraction', 'probability_ratio', 'rollout')
     history = {key: [] for key in keys}
@@ -185,9 +202,10 @@ def run_training(map_dir=None, episodes=None, model_path=None, model_dir=None):
         coverage = coverage_score(total_rssi, radio_settings['COVERAGE_THRESHOLD_DBM'], coverage_mask)
         state = build_state(walls, forbidden, aps, clients, demands, total_rssi,
                             net, 0, settings['AP_AMOUNT'], settings['MAX_NODES'],
-                            feature_settings=settings, grid_size_meters=radio_settings['GRID_SIZE_METERS'])
+                            feature_settings=settings, grid_size_meters=radio_settings['GRID_SIZE_METERS'],
+                            channel_cfg=channel_cfg, mac_efficiency=radio_settings['MAC_EFFICIENCY'])
         trajectory, records = [], []
-        
+
         result_path = str(Path(path).parts[-2] + "\\" + Path(path).name)
         print(f"map:{result_path}")
         for step in range(settings['AP_AMOUNT']):
@@ -206,15 +224,20 @@ def run_training(map_dir=None, episodes=None, model_path=None, model_dir=None):
                                                new_ap_connected, previous_allocations)
             next_state = build_state(walls, forbidden, aps, clients, demands, total_rssi,
                                      net, step + 1, settings['AP_AMOUNT'], settings['MAX_NODES'],
-                                     feature_settings=settings, grid_size_meters=radio_settings['GRID_SIZE_METERS'])
+                                     feature_settings=settings, grid_size_meters=radio_settings['GRID_SIZE_METERS'],
+                                     channel_cfg=channel_cfg, mac_efficiency=radio_settings['MAC_EFFICIENCY'])
             trajectory.append(PPOTransition(state, position, reward, action_mask,
                 old_log_probability, old_value, step + 1 == settings['AP_AMOUNT']))
-            records.append((coverage, parts, dict(net['network_summary']), net['mesh_connectivity']))
+            records.append((coverage, parts, dict(net['network_summary'],
+                            load_balance=parts['load_balance_score'],
+                            sinr_margin=parts['sinr_margin_score']), net['mesh_connectivity']))
             state = next_state
-            
+
             print(f'EP {episode + 1} AP {step + 1}/{settings["AP_AMOUNT"]} pos={position} '
                   f'edges={len(net["mesh_edges"])} mesh={net["mesh_connectivity"]:.1%} '
                   f'coverage={coverage:.1%} satisfaction={net["network_summary"]["mean_satisfaction"]:.1%} '
+                  f'load={parts["load_balance_score"]:.1%} '
+                  f'margin={parts["sinr_margin_score"]:.1%} '
                   f'conn={parts["connectivity"]:.0f} reward={reward:.4f}')
         pending.append((episode + 1, trajectory, records))
         if len(pending) < settings['ROLLOUT_EPISODES'] and episode + 1 < episodes:
@@ -235,6 +258,8 @@ def run_training(map_dir=None, episodes=None, model_path=None, model_dir=None):
                                rewards=transition[2], coverage=cov, coverage_gain=parts['coverage_gain'],
                                coverage_reward=parts['coverage'], throughput_reward=parts['throughput'],
                                connectivity=parts['connectivity'], mesh_connectivity=mesh_connectivity,
+                               load_balance=parts['load_balance_score'], load_balance_gain=parts['load_balance'],
+                               sinr_margin=parts['sinr_margin_score'], sinr_margin_gain=parts['sinr_margin'],
                                value=loss['value'], advantage=loss['advantage'],
                                return_target=loss['return_target'], actor_advantage=loss['actor_advantage'],
                                optimizer_update=update['optimizer_update'], rollout=update['rollout'],
@@ -253,7 +278,8 @@ def run_training(map_dir=None, episodes=None, model_path=None, model_dir=None):
               f'transitions={update["transitions"]} epochs={update["epochs_completed"]}/{settings["PPO_EPOCHS"]} '
               f'updates={update["optimizer_updates"]} total_updates={update["optimizer_update"]} '
               f'loss={update["mean_loss"]:.4f} KL={update["approx_kl"]:.6f} '
-              f'clip={update["clip_fraction"]:.1%} entropy={update["entropy"]:.4f} EV={ev_text}'
+              f'clip={update["clip_fraction"]:.1%} entropy={update["entropy"]:.4f} EV={ev_text} '
+              f'load={update["load_balance"]:.1%} margin={update["sinr_margin"]:.1%}'
               + (' [KL EARLY STOP]' if update['early_stopped'] else ''))
         write_json(run_dir / 'ppo_minibatch_history.json', minibatch_history)
         write_json(run_dir / 'update_history.json', update_history)
@@ -282,7 +308,9 @@ def run_training(map_dir=None, episodes=None, model_path=None, model_dir=None):
             print(f'VALIDATION EP {episode + 1}: score={metrics["score"]:.6f} '
                   f'coverage={metrics["coverage"]:.1%} '
                   f'satisfaction={satisfaction_text} '
-                  f'mesh={metrics["mesh_connectivity"]:.1%}' + (' [BEST]' if improved else ''))
+                  f'mesh={metrics["mesh_connectivity"]:.1%} '
+                  f'load={metrics.get("load_balance") or 0.0:.1%} '
+                  f'margin={metrics.get("sinr_margin") or 0.0:.1%}' + (' [BEST]' if improved else ''))
             next_validation = ((episode + 1) // settings['VALIDATION_INTERVAL'] + 1) * settings['VALIDATION_INTERVAL']
     np.savez(run_dir / 'training_history.npz', **{key: np.asarray(value) for key, value in history.items()})
     save_model(trainer.model, run_dir / model_filename)
@@ -294,7 +322,9 @@ def run_training(map_dir=None, episodes=None, model_path=None, model_dir=None):
           f'(among {len(validation_history)} evaluated checkpoints)')
     print(f'Best objective score: {best_validation["score"]:.6f} | '
           f'coverage={best_validation["coverage"]:.2%} | satisfaction={satisfaction_text} | '
-          f'mesh={best_validation["mesh_connectivity"]:.2%}')
+          f'mesh={best_validation["mesh_connectivity"]:.2%} | '
+          f'load={best_validation.get("load_balance") or 0.0:.2%} | '
+          f'margin={best_validation.get("sinr_margin") or 0.0:.2%}')
     print(f'Best model: {run_dir / best_filename}')
     print(f'Final model: {run_dir / model_filename}')
     plot_validation_history(validation_history, best_validation['episode'],
@@ -304,14 +334,24 @@ def run_training(map_dir=None, episodes=None, model_path=None, model_dir=None):
     return history
 
 
+def run_configured_training():
+    """Respect config selection; an optional explicit list enables model sweeps."""
+    modules = config.TRAIN_MODEL_MODULES
+    if modules is None:
+        return run_training()
+    if not isinstance(modules, (list, tuple)) or not modules:
+        raise ValueError('TRAIN_MODEL_MODULES must be None or a nonempty list of model paths')
+    from networks.catalog import model_spec
+    for module in modules:
+        model_spec(module)
+    selected = config.MODEL_MODULE
+    try:
+        for module in modules:
+            config.MODEL_MODULE = module
+            run_training()
+    finally:
+        config.MODEL_MODULE = selected
+
+
 if __name__ == '__main__':
-    # run_training()
-    # LR_list = [0.0003]
-    # for i in range(len(LR_list)):
-    #     config.LR = LR_list[i]
-    #     run_training()
-    gamma_list = [0.995,0.99,0.95,0.9,0.85]
-    for i in range(len(gamma_list)):
-        config.GAMMA = gamma_list[i]
-        run_training()
-    
+    run_configured_training()

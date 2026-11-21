@@ -80,8 +80,9 @@ class MeshTests(unittest.TestCase):
         self.assertIn(2, net['client_links'][0]['links'][1]['interfering_aps'])
 
     def test_satisfaction_drop_is_penalized(self):
-        _, parts = calculate_reward(0.5, 0.5, [{'satisfaction_ratio': 0.5}], True,
-                                     [{'satisfaction_ratio': 1.0}])
+        _, parts = calculate_reward(0.5, 0.5, [{'satisfaction_ratio': 0.5, 'demand_mbps': 100, 'ap': 0}], True,
+                                     [{'satisfaction_ratio': 1.0, 'demand_mbps': 100, 'ap': 0}],
+                                     dict(config.reward_settings(), SINR_MARGIN_REWARD_WEIGHT=0.))
         self.assertLess(parts['throughput'], 0)
 
     def connection_reward(self, rows):

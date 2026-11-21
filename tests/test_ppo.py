@@ -87,7 +87,9 @@ class PPOMathTests(unittest.TestCase):
 class PPOUpdateTests(unittest.TestCase):
     def trainer(self, **settings):
         changes = dict(PRINT_MODEL_SUMMARY=False, PPO_MINIBATCH_SIZE=2, PPO_EPOCHS=3,
-                       TRAIN_MICROBATCH_SIZE=1, PPO_SHUFFLE_MINIBATCHES=False)
+                       TRAIN_MICROBATCH_SIZE=1, PPO_SHUFFLE_MINIBATCHES=False,
+                       PPO_TARGET_KL=None)
+        # Schedule/count tests run full epochs; the early-stop test opts in.
         changes.update(settings)
         with patch.multiple(config, **changes), patch.object(train, 'build_network', small_network):
             return train.APTrainer(lr=.005)

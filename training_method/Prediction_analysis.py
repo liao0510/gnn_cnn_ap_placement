@@ -1,5 +1,7 @@
 """Final-deployment metrics and paired, trial-level bootstrap summaries."""
 import numpy as np
+from training_method.Load_balance import load_balance_score
+from training_method.Sinr_margin import sinr_margin_score
 
 
 # key, plot label, percentage axis. All metrics are higher-is-better.
@@ -13,11 +15,13 @@ ANALYSIS_METRICS = (
     ('satisfaction_fairness', 'Jain fairness of demand achievement', True),
     ('associated_client_ratio', 'Client association rate', True),
     ('mesh_connected', 'Fully connected mesh', True),
+    ('load_balance', 'Load balance (capped client association)', True),
+    ('sinr_margin', 'Demand SINR margin', True),
 )
 METHOD_LABELS = {'gnn_cnn': 'GNN + CNN', 'random': 'Random AP'}
 
 
-def final_metrics(coverage, network):
+def final_metrics(coverage, network, load_balance_cap=2, *, cfg=None, mac_efficiency=None, settings=None):
     """Include unassociated clients (zero throughput); never filter failures.
 
     Jain fairness uses demand-normalized rates for positive-demand clients.
@@ -42,6 +46,10 @@ def final_metrics(coverage, network):
         'satisfaction_fairness': fairness,
         'associated_client_ratio': float(summary['associated_clients'] / len(rows)) if rows else None,
         'mesh_connected': float(network['mesh_connected']),
+        'load_balance': load_balance_score(rows, load_balance_cap) if len(satisfaction) else None,
+        'sinr_margin': (sinr_margin_score(rows, cfg, mac_efficiency, settings)
+                        if len(satisfaction) and all(all(key in row for key in
+                            ('ap', 'ru_tones', 'time_fraction', 'sinr_db')) for row in rows) else None),
     }
 
 

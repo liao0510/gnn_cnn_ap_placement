@@ -42,9 +42,9 @@
 
 每個驗證情境放完所有 AP 後計分，再取情境平均：
 
-`score = COVERAGE_REWARD_WEIGHT × coverage + THROUGHPUT_REWARD_WEIGHT × mean_satisfaction + CONNECTIVITY_REWARD_WEIGHT × mesh_connectivity`
+`score = COVERAGE_REWARD_WEIGHT × coverage + THROUGHPUT_REWARD_WEIGHT × mean_satisfaction + CONNECTIVITY_REWARD_WEIGHT × mesh_connectivity + LOAD_BALANCE_REWARD_WEIGHT × load_balance + SINR_MARGIN_REWARD_WEIGHT × sinr_margin`
 
-目前權重為 `0.2 / 0.7 / 0.1`。`mean_satisfaction` 是每位 client 的 `min(實際 throughput / demand, 1)` 平均；`mesh_connectivity` 是最大連通 AP 群的 AP 數／全部 AP 數。這裡評估最終部署成果；訓練每步使用增量 reward 與下述 True/False conn 定義。沒有 clients 時 throughput 項視為 0。分數相同時保留較早模型。
+目前權重為 `0.20 / 0.45 / 0.10 / 0.15 / 0.10`。`mean_satisfaction` 是每位 client 的 `min(實際 throughput / demand, 1)` 平均；`mesh_connectivity` 是最大連通 AP 群的 AP 數／全部 AP 數。第五項為需求 SINR 餘裕，詳見 [SINR_MARGIN.md](SINR_MARGIN.md)。這裡評估最終部署成果；訓練每步使用增量 reward 與下述 True/False conn 定義。沒有 clients 時 throughput/load/margin項視為 0。分數相同時保留較早模型。
 
 Connectivity reward 的第一顆 AP 視為 Mesh 起點，`conn=1`；後續 AP 連到放置前的 serving mesh 才是 1，未連入則為 0。這個 conn 仍乘上 `CONNECTIVITY_REWARD_WEIGHT`（目前 0.1），所以第一顆 AP 的 connectivity 加分為 0.1。訓練圖右下角為每個 episode 的 conn 平均：五顆 AP 都成功時，`[1,1,1,1,1]` 的平均為 1.0。它仍與最終 `mesh_connectivity` 不同；例如較早未連入的 AP 後來被其他 AP 橋接，最終 Mesh 可以完全連通，但較早的 conn 不會回溯加分。此規則適用新訓練與新 predict，既有訓練紀錄保持當時的實際 reward。
 
@@ -72,3 +72,28 @@ JSON 中的 `policy_loss` 與 `value_loss` 分開保存，皆為乘上 loss 係�
 當 `PREDICT_MODEL_PATH = None`，單次及 batch predict 會從最新完成且架構相容的訓練資料夾選取 `best_model.keras`。舊的已完成訓練沒有 best 模型時，仍使用其最終模型。可透過明確設定模型路徑選擇 final 或中間 checkpoint。現有模型不會被本次程式修改重新訓練或重新評選。
 
 PPO 的實作參考 [Schulman 等人的 PPO 原始論文](https://arxiv.org/abs/1707.06347)。`PPO_TARGET_KL` 與 value clipping 是可選控制項，預設皆關閉。固定驗證與最佳模型挑選維持原本 objective 權重；更換訓練演算法不會自動保證部署成果提升，需以相同評估情境比較。
+
+# 模型入口
+
+目前可在 `config.py` 的 `MODEL_MODULE` 選擇七種模型；預設為 `networks.gnn_cnn_multiscale.network`。
+`STATE_FEATURE_VERSION = 'sinr_margin_v4'` 使用 35 維節點特徵；sinr_gap_v2 / residual_demand_v1 保留原有21/15維輸入。雙向入口自動升級為 link_margin_v5。
+新架構需要重新訓練；指定舊 checkpoint 時，預測會依快照還原原有模型與特徵版本。
+訓練、單次及批次預測皆經統一 factory。設定與比較方式見 [NETWORK_MODELS.md](NETWORK_MODELS.md)。
+# 2026-11-18：第四個 objective — load balance（原四項實驗）
+
+當時四項權重為 `0.20 coverage + 0.55 throughput satisfaction + 0.10 mesh + 0.15 load_balance`；2026-11-19起的新預設為上述五項，直接加權。
+
+`L = sum_i min(n_i, LOAD_BALANCE_CLIENT_CAP) / U`；預設cap=2，n_i只計正需求且已關聯的clients，U包含所有正需求clients（含未關聯者）。無正需求時reward按L=0；報表按未定義None。
+
+逐步reward新增 `0.15 * (L_after - L_before)`，保留正負增量，避免相同負載重複領分。coverage/satisfaction原有增量與mesh join規則不變；GAMMA仍會折扣後續獎勵。最佳checkpoint用四項最終指標加權評分。
+
+load balance分數與增量存入training_history；rollout/minibatch紀錄、驗證與batch報表也記錄load balance。舊checkpoint沒有load權重時沿用其保存的三項權重，預設load權重0，不回寫原紀錄。
+
+此分數不限制AP只能服務2人、不改SINR或RU；其他AP/client預算下可能無法達1，需按實驗需求設定cap。新objective的效果需要重新訓練驗證。
+
+# 2026-11-19：第五個 objective 與 AP 特徵
+
+完整公式、35維欄位、所有AP配對距離編碼、相容性與三組消融設定見 [SINR_MARGIN.md](SINR_MARGIN.md)。
+`SINR_MARGIN_REWARD_WEIGHT=0.10`、`SINR_MARGIN_TARGET_DB=3`、`SINR_MARGIN_DEFICIT_SCALE_DB=40`、
+`SINR_MARGIN_AT_TARGET_SCORE=0.8` 均在 config.py；新增 reward 為加權的 Q 增量。
+訓練/rollout/mini-batch/validation 的 JSON、CSV、NPZ與圖表同步記錄Q，best模型按五項最終評分。

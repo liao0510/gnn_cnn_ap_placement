@@ -28,9 +28,10 @@ from method.Cal_average_gpu import Cal_db_gpu
 from method.Graph_visualize import plot_batch_prediction_analysis
 from training_method.Deployment import json_safe, read_floorplan, evaluate_deployment
 from training_method.Experiment import latest_model, model_snapshot, project_path, validate_model_snapshot
-from training_method.GNN_CNN_Network import build_network
+from networks.factory import build_network
+from networks.catalog import snapshot_spec
+from training_method.State_schema import state_spec
 from training_method.Network_policy import build_policy_model
-from training_method.Network_state import CNN_CHANNELS, NODE_FEATURES
 from training_method.Prediction_analysis import ANALYSIS_METRICS, METHOD_LABELS, summarize_trials
 
 
@@ -68,7 +69,9 @@ def run_batch_predictions():
     if not model_path.is_file():
         raise FileNotFoundError(model_path)
     saved = model_snapshot(model_path)
-    validate_model_snapshot(saved)
+    validate_model_snapshot(saved, require_selected=False)
+    selected_model = snapshot_spec(saved)
+    print(f'Model: {selected_model["label"]} | {selected_model["module"]}')
     radio_settings = saved['radio']
     training_settings = saved['training']
     cfg = radio.channel_config(radio_settings)
@@ -78,7 +81,7 @@ def run_batch_predictions():
             tf.config.experimental.set_memory_growth(gpu, True)
         except RuntimeError:
             pass  # The caller may already have initialized the device.
-    model = build_network(CNN_CHANNELS, NODE_FEATURES)
+    model = build_network(snapshot=saved)
     model.load_weights(str(model_path))
     policy = build_policy_model(model)
     seed_sequence = np.random.SeedSequence(RANDOM_SEED)
@@ -95,6 +98,8 @@ def run_batch_predictions():
         'map_candidates': [str(path) for path in paths], 'model_path': str(model_path),
         'training_run_id': saved['run_id'], 'environment_version': config.ENVIRONMENT_VERSION,
         'model_architecture': saved['model_architecture'],
+        'state_features': state_spec(snapshot=saved),
+        'model_module': selected_model['module'], 'model_label': selected_model['label'],
         'ap_count': AP_COUNT, 'client_count': CLIENT_COUNT, 'client_demands_mbps': demands,
         'seed_entropy': seed_sequence.entropy, 'bootstrap_samples': BOOTSTRAP_SAMPLES,
         'radio': radio_settings, 'training_snapshot': training_settings,
@@ -104,7 +109,7 @@ def run_batch_predictions():
                         'interferers_include_nonserving_mesh_aps': True,
                         'sinr_independent_of_ru_position': True,
                         'constant_power_spectral_density': True},
-        'methods': {'gnn_cnn': 'sequential masked argmax, same as single predict',
+        'methods': {'gnn_cnn': selected_model['label'] + ': sequential masked argmax, same as single predict',
                     'random': 'uniform legal AP placement without replacement; no mesh constraint'},
         'paired_design': 'identical map, clients, demands, AP budget, radio and OFDMA per trial',
         'metric_definitions': {
@@ -115,6 +120,8 @@ def run_batch_predictions():
             'mesh_connected': '1 if all APs belong to a single component, else 0',
             'client_throughput_p05_mbps': '5th percentile within each trial, including unassociated zeros',
             'satisfaction_fairness': 'Jain index of achievement ratios for positive-demand clients; all-zero=0',
+            'load_balance': 'sum min(positive-demand associated clients per AP, saved client cap) / all positive-demand clients; none=None',
+            'sinr_margin': 'mean demand-aware SINR headroom score over all positive-demand clients; unserved/infeasible=0; exact demand threshold=0.8 by default; saved B/G/scoring settings',
             'client_ecdf': 'descriptive pooled client values; confidence intervals resample trials instead',
         },
         'references': ['https://www.cs.wustl.edu/~jain/papers/ftp/fairness.pdf',
@@ -151,12 +158,14 @@ def run_batch_predictions():
             stream.flush()
             ap_coordinates = ','.join(f'({x},{y})' for x, y in trial['gnn_cnn']['ap_positions'])
             print(f'{index + 1}/{NUM_PREDICTIONS} {path.name} AP:{ap_coordinates}')
-            for method, label in (('gnn_cnn', 'GNN'), ('random', 'random')):
+            for method, label in (('gnn_cnn', selected_model['label']), ('random', 'random')):
                 metrics = trial[method]['metrics']
                 satisfaction = metrics['mean_satisfaction']
                 satisfaction_text = 'N/A' if satisfaction is None else f'{satisfaction:.0%}'
                 print(f'{label:<6}: coverage = {metrics["coverage"]:.0%}, '
-                      f'satisfaction = {satisfaction_text}, mesh = {metrics["mesh_connectivity"]:.1%}')
+                      f'satisfaction = {satisfaction_text}, mesh = {metrics["mesh_connectivity"]:.1%}, '
+                      f'load = {metrics["load_balance"] or 0.0:.1%}, '
+                      f'margin = {metrics["sinr_margin"] or 0.0:.1%}')
     summary = summarize_trials(trials, BOOTSTRAP_SAMPLES, analysis_entropy)
     with (output / 'summary.json').open('w', encoding='utf-8') as stream:
         json.dump(summary, stream, ensure_ascii=False, indent=2, allow_nan=False)
@@ -177,7 +186,8 @@ def run_batch_predictions():
                 std=stats['std'], median=stats['median'], ci95_low=interval[0], ci95_high=interval[1],
                 win_rate=stats.get('win_rate'), tie_rate=stats.get('tie_rate')))
     write_csv(output / 'summary.csv', list(summary_rows[0]), summary_rows)
-    plot_batch_prediction_analysis(trials, summary, output, show=SHOW_PLOTS)
+    plot_batch_prediction_analysis(trials, summary, output, show=SHOW_PLOTS,
+                                   model_label=selected_model['label'])
     print(f'Finished {len(trials)} paired trials. Results: {output}')
     return {'output_dir': str(output), 'summary': summary, 'trials': trials}
 

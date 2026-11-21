@@ -3,15 +3,24 @@ import numpy as np
 import config
 import config_radio as radio
 from method.Cal_link_capacity import RU_DATA_SUBCARRIERS
+from training_method.State_schema import (CNN_CHANNELS, NODE_FEATURES, GAP_STATE_VERSION, state_spec)
+from training_method.Client_gap_features import client_gap_rows
+from training_method.Link_relation_features import RELATION_STATE_VERSION, pack_link_relations
+from training_method.AP_context_features import (MARGIN_STATE_VERSION, MARGIN_RELATION_STATE_VERSION,
+                                                populate_context)
 
-CNN_CHANNELS = 9
-NODE_FEATURES = 15
 # Channels 0..5 retain their spatial roles; channel 3 now tracks remaining demand.
 REMAINING_DEMAND_CHANNEL = 3
 ORIGINAL_DEMAND_CHANNEL = 6
 DENSITY_CHANNELS = (7, 8)
 REMAINING_DEMAND_FEATURE = 13
 REMAINING_RATIO_FEATURE = 14
+BEST_CANDIDATE_SINR_FEATURE = 15
+CANDIDATE_VALID_FEATURE = 16
+ACCESS_SINR_GAP_FEATURE = 17
+DEMAND_SINR_GAP_FEATURE = 18
+DEMAND_STATUS_KNOWN_FEATURE = 19
+RESOURCE_FEASIBLE_FEATURE = 20
 
 
 class NetworkNormalizer:
@@ -76,7 +85,8 @@ def demand_density_maps(shape, clients, remaining_mbps, grid_size_meters, settin
 
 def build_state(walls, forbidden, ap_positions, client_positions, client_demands,
                 total_rssi, network_data, t, ap_amount, max_nodes=None, *,
-                feature_settings=None, grid_size_meters=None):
+                feature_settings=None, grid_size_meters=None, channel_cfg=None,
+                mac_efficiency=None):
     max_nodes = config.MAX_NODES if max_nodes is None else max_nodes
     ap_count, client_count = len(ap_positions), len(client_positions)
     if ap_count + client_count > max_nodes:
@@ -85,6 +95,11 @@ def build_state(walls, forbidden, ap_positions, client_positions, client_demands
     height, width = walls.shape
     normalizer = NetworkNormalizer(network_data['rate_reference_mbps'])
     settings = config.snapshot() if feature_settings is None else feature_settings
+    schema = state_spec(settings)
+    if schema['version'] in (RELATION_STATE_VERSION, MARGIN_RELATION_STATE_VERSION):
+        if ap_count + client_count > schema['relation_slots']:
+            raise ValueError('Saved link-relation MAX_NODES cannot fit all APs and clients')
+        max_nodes = min(max_nodes, schema['relation_slots'])
     grid_size = radio.GRID_SIZE_METERS if grid_size_meters is None else grid_size_meters
     allocations = network_data['allocation_results']
     demands = np.asarray(client_demands, dtype=float)
@@ -114,7 +129,7 @@ def build_state(walls, forbidden, ap_positions, client_positions, client_demands
     # [AP, client, x, y, RSSI, access SINR, full capacity, demand, delivered,
     #  satisfaction, in_mesh/associated, RU data share, scheduling time share,
     #  remaining demand (capacity-normalized), remaining demand / original demand]
-    nodes = np.zeros((max_nodes, NODE_FEATURES), np.float32)
+    nodes = np.zeros((max_nodes, schema['node_features']), np.float32)
     mask = np.zeros(max_nodes, np.float32)
     adjacency = np.eye(max_nodes, dtype=np.float32)
     resources = network_data['ap_resources']
@@ -161,6 +176,27 @@ def build_state(walls, forbidden, ap_positions, client_positions, client_demands
         nodes[index, REMAINING_DEMAND_FEATURE] = float(normalizer.throughput(residual[client]))
         nodes[index, REMAINING_RATIO_FEATURE] = residual_ratio[client]
         mask[index] = 1.0
+    if schema['version'] != 'residual_demand_v1':
+        scales = [settings['ACCESS_SINR_GAP_SCALE_DB'], settings['DEMAND_SINR_GAP_SCALE_DB']]
+        if any(not np.isfinite(value) or value <= 0 for value in scales):
+            raise ValueError('SINR gap normalization scales must be positive and finite')
+        cfg = radio.channel_config() if channel_cfg is None else channel_cfg
+        for client, gap in enumerate(client_gap_rows(network_data, cfg, mac_efficiency)):
+            index = ap_count + client
+            if gap['candidate_valid']:
+                nodes[index, BEST_CANDIDATE_SINR_FEATURE] = float(normalizer.sinr(gap['best_sinr_db']))
+            nodes[index, CANDIDATE_VALID_FEATURE] = float(gap['candidate_valid'])
+            nodes[index, ACCESS_SINR_GAP_FEATURE] = min(gap['access_gap_db'] / scales[0], 1.)
+            nodes[index, DEMAND_SINR_GAP_FEATURE] = min(gap['demand_gap_db'] / scales[1], 1.)
+            nodes[index, DEMAND_STATUS_KNOWN_FEATURE] = float(gap['demand_known'])
+            nodes[index, RESOURCE_FEASIBLE_FEATURE] = float(gap['resource_feasible'])
+        if schema['version'] in (MARGIN_STATE_VERSION, MARGIN_RELATION_STATE_VERSION):
+            populate_context(nodes, ap_positions, client_positions, network_data, cfg,
+                             mac_efficiency, settings, grid_size)
+        if schema['version'] in (RELATION_STATE_VERSION, MARGIN_RELATION_STATE_VERSION):
+            pack_link_relations(nodes, network_data, ap_count, schema['relation_slots'],
+                                normalizer, cfg, scales[0], mac_efficiency,
+                                core_width=schema['core_node_features'])
     adjacency[:ap_count, :ap_count] += network_data['mesh_adjacency']
     degree = adjacency.sum(axis=1)
     inverse = 1.0 / np.sqrt(degree)
