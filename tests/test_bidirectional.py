@@ -39,7 +39,7 @@ def inputs(state):
 def packed_model(settings):
     from networks.catalog import model_spec
     return build_network(snapshot={'training': settings, 'model_module': MODULE,
-        'model_architecture': model_spec(MODULE)['architecture'], 'state_features': state_spec(settings)})
+        'model_architecture': model_spec(MODULE, settings['STATE_FEATURE_VERSION'])['architecture'], 'state_features': state_spec(settings)})
 
 
 class BidirectionalTests(unittest.TestCase):
@@ -48,8 +48,8 @@ class BidirectionalTests(unittest.TestCase):
 
     def test_selection_is_versioned_and_same_input_ablation_is_available(self):
         original = config.snapshot()
-        self.assertEqual(original['STATE_FEATURE_VERSION'], 'sinr_margin_v4')
-        with patch.multiple(config, MODEL_MODULE=MODULE, MAX_NODES=8):
+        self.assertEqual(state_spec(original)['version'], original['STATE_FEATURE_VERSION'])
+        with patch.multiple(config, MODEL_MODULE=MODULE, MAX_NODES=8, STATE_FEATURE_VERSION='sinr_margin_v4'):
             self.assertEqual(state_spec()['node_features'], 99)
             self.assertEqual(state_spec()['relation_slots'], 8)
             with patch.object(config, 'BIDIRECTIONAL_LINK_FEATURES', False):

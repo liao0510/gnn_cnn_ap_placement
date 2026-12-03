@@ -42,8 +42,13 @@ class APGeometryContext(layers.Layer):
         return dict(super().get_config(), width=self.width)
 
 
-def with_ap_geometry(nodes, mask):
+def with_ap_geometry(nodes, mask, pair_channels=8):
+    from training_method.Interference_features import interference_slots, interference_core
+    slots = interference_slots(nodes.shape[-1])
+    if slots:
+        from networks.common.interference import ObservedInterferenceContext
+        return ObservedInterferenceContext(slots, width=pair_channels, core_width=interference_core(nodes.shape[-1]), name='observed_interference_pairs')([nodes, mask])
     # Keep all historic builders/weights exactly unchanged for v1/v2/v3.
     if nodes.shape[-1] == MARGIN_NODE_FEATURES:
-        return APGeometryContext(name='ap_pair_geometry')([nodes, mask])
+        return APGeometryContext(width=pair_channels, name='ap_pair_geometry')([nodes, mask])
     return nodes

@@ -34,7 +34,10 @@ python GNN_CNN_DRL_predict_batch.py
 模型訓練快照的無線參數與 OFDMA 配置。
 GNN＋CNN 使用現有單次 predict 的 sequential masked argmax。
 Random AP 是均勻隨機位置基準，不需要訓練；排除牆、禁止區、client 和已放 AP，
-不額外要求接入 Mesh。兩組最後都用相同最大連通群規則服務 client。
+並與模型共用快照中的 Mesh 限制。新訓練 `REQUIRE_MESH_CONNECTIVITY=True` 時，
+首顆 AP 自成 Mesh，後續 AP 只能在有合格雙向 SNR 邊的位置選取；沒有合法位置就報錯。
+明確選擇沒有此參數的舊模型時，兩組沿用當時不限制 Mesh 的規則。
+兩組最後都用相同環境計算服務 Mesh 與 client 分配。
 此批次程式一律隨機產生 client，不使用 config 的手動 `PREDICT_CLIENT_POSITIONS`。
 地圖、client、隨機 AP、統計分析使用獨立 RNG，分析抽樣不影響部署結果。
 

@@ -18,12 +18,15 @@ import GNN_CNN_DRL_train as train
 from training_method.Network_validation import prepare_validation, evaluate_validation
 from training_method.Experiment import create_run, latest_model, model_snapshot
 from training_method.Network_state import CNN_CHANNELS, NODE_FEATURES
+from training_method.State_schema import state_spec
 
 
 def small_network(*args):
     """Same policy interface, cheap enough to compare exact gradient semantics."""
-    image = tf.keras.Input((None, None, CNN_CHANNELS))
-    nodes = tf.keras.Input((None, NODE_FEATURES))
+    image = tf.keras.Input((None, None, state_spec()['cnn_channels']))
+    # Rollout math fixtures use 35 fields, workflow fixtures use versioned
+    # packed states. This tiny test double intentionally accepts either width.
+    nodes = tf.keras.Input((None, None))
     adjacency = tf.keras.Input((None, None))
     mask = tf.keras.Input((None,))
     spatial = tf.keras.layers.Conv2D(3, 1, activation='tanh')(image)
@@ -44,7 +47,7 @@ def trajectories(shapes=((4, 5), (4, 5))):
     for j, (height, width) in enumerate(shapes):
         episode = []
         for i in range(2):
-            state = {'map': rng.normal(size=(height, width, CNN_CHANNELS)).astype(np.float32),
+            state = {'map': rng.normal(size=(height, width, state_spec()['cnn_channels'])).astype(np.float32),
                      'nodes': rng.normal(size=(3, NODE_FEATURES)).astype(np.float32),
                      'adjacency': np.eye(3, dtype=np.float32), 'mask': np.ones(3, np.float32)}
             available = np.ones((height, width), bool)
@@ -187,8 +190,11 @@ class ValidationTests(unittest.TestCase):
             self.assertEqual(first, second)
             metrics = first[0]
             self.assertAlmostEqual(metrics['score'], .2 * metrics['coverage'] +
-                                   .45 * metrics['mean_satisfaction'] + .1 * metrics['mesh_connectivity']
-                                   + .15 * metrics['load_balance'] + .1 * metrics['sinr_margin'])
+                                   .5 * metrics['mean_satisfaction']
+                                   + .2 * metrics['load_balance'] - .1 * metrics['sinr_loss_sum'])
+            for trial in first[1]:
+                self.assertAlmostEqual(trial['metrics']['sinr_loss_sum'],
+                    sum(row['sinr_loss'] for row in trial['sinr_loss_history']))
             for before, after in zip(weights, trainer.model.get_weights()):
                 np.testing.assert_array_equal(before, after)
             np.testing.assert_array_equal(before_np[1], np.random.get_state()[1])
@@ -245,6 +251,12 @@ class ValidationTests(unittest.TestCase):
                                        np.mean([history['load_balance'][i] for i in final_indices]))
                 self.assertAlmostEqual(update['sinr_margin'],
                                        np.mean([history['sinr_margin'][i] for i in final_indices]))
+                self.assertAlmostEqual(update['sinr_loss_sum'],
+                                       np.mean([history['sinr_loss_sum'][i] for i in final_indices]))
+                for ep in episode_ids:
+                    final_index=max(i for i,e in enumerate(history['episode']) if e==ep)
+                    self.assertAlmostEqual(history['sinr_loss_sum'][final_index],
+                        sum(loss for e,loss in zip(history['episode'],history['sinr_loss']) if e==ep))
                 for row in (row for row in minibatches if row['rollout'] == update['rollout']):
                     for key in ('mean_episode_reward', 'coverage_ratio', 'throughput_satisfaction'):
                         self.assertEqual(row[key], update[key])

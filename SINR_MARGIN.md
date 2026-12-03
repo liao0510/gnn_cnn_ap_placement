@@ -1,6 +1,13 @@
 # SINR 餘裕 objective 與輸入特徵（2026-11-19）
 
-新訓練預設 `J = 0.20 C + 0.45 S + 0.10 M + 0.15 L + 0.10 Q`。
+2026-11-22：新訓練已用「AP放置造成的SINR損失」取代本文的第五項Q，
+`SINR_MARGIN_REWARD_WEIGHT=0`；餘裕欄位、計算、輸入與診斷保留不變。
+以下Q reward內容描述舊實驗；新第五項完整定義見 `TRAINING_GUIDE.md`。
+
+2026-11-21：預設輸入已改為 `interference_pairs_v6`，保留本文全部35欄並增加逐對干擾。
+五項objective及本文Q的公式／權重不變；新配對欄位、編碼器與v4/v6比較方式見 `NETWORK_MODELS.md`。
+
+2026-11-19舊訓練預設 `J = 0.20 C + 0.45 S + 0.10 M + 0.15 L + 0.10 Q`。
 這是額外的需求餘裕偏好，可能與 coverage/throughput 競爭，不保證改善。
 AP-AP 仍用 SNR 建 Mesh；AP-client 仍逐步重算全同頻 AP 干擾、SINR、關聯、MCS、RU 與 throughput。
 Channel、RU scheduler、PPO 演算法與既有 Mesh 連線規則沒有更改。

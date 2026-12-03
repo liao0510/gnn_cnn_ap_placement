@@ -18,7 +18,7 @@ from training_method.Experiment import validate_model_snapshot, latest_model
 
 class AccessSINRTests(unittest.TestCase):
     def setUp(self):
-        self.cfg = ChannelConfig()
+        self.cfg = ChannelConfig(mesh_snr_threshold_db=4., client_sinr_threshold_db=4.)
 
     @staticmethod
     def maps(values, width=8):
@@ -147,7 +147,7 @@ class AccessSINRTests(unittest.TestCase):
     def test_normalization_and_new_snapshot_keys(self):
         np.testing.assert_allclose(NetworkNormalizer.sinr([-80., -40., 0., 40., 80.]),
                                    [0., 0., .5, 1., 1.])
-        self.assertEqual(radio.channel_config().client_sinr_threshold_db, 4.)
+        self.assertEqual(radio.channel_config().client_sinr_threshold_db, radio.CLIENT_SINR_THRESHOLD_DB)
         self.assertEqual(radio.snapshot()['ACCESS_INTERFERENCE_MODEL'], 'full_band_all_aps_always_on')
         self.assertNotIn('CLIENT_SNR_THRESHOLD_DB', radio.snapshot())
 

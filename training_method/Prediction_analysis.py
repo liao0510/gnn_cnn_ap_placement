@@ -4,7 +4,7 @@ from training_method.Load_balance import load_balance_score
 from training_method.Sinr_margin import sinr_margin_score
 
 
-# key, plot label, percentage axis. All metrics are higher-is-better.
+# key, plot label, percentage axis. Costs are listed separately below.
 ANALYSIS_METRICS = (
     ('coverage', 'Coverage', True),
     ('mean_satisfaction', 'Mean throughput satisfaction', True),
@@ -15,13 +15,16 @@ ANALYSIS_METRICS = (
     ('satisfaction_fairness', 'Jain fairness of demand achievement', True),
     ('associated_client_ratio', 'Client association rate', True),
     ('mesh_connected', 'Fully connected mesh', True),
-    ('load_balance', 'Load balance (capped client association)', True),
-    ('sinr_margin', 'Demand SINR margin', True),
+    ('load_balance', 'Load balance', True),
+    ('sinr_margin', 'Demand SINR margin (diagnostic)', True),
+    ('sinr_loss_sum', 'Cumulative placement SINR loss', False),
 )
+LOWER_IS_BETTER_METRICS = frozenset(('sinr_loss_sum',))
 METHOD_LABELS = {'gnn_cnn': 'GNN + CNN', 'random': 'Random AP'}
 
 
-def final_metrics(coverage, network, load_balance_cap=2, *, cfg=None, mac_efficiency=None, settings=None):
+def final_metrics(coverage, network, load_balance_cap=2, *, cfg=None, mac_efficiency=None, settings=None,
+                  sinr_loss_sum=None):
     """Include unassociated clients (zero throughput); never filter failures.
 
     Jain fairness uses demand-normalized rates for positive-demand clients.
@@ -46,10 +49,13 @@ def final_metrics(coverage, network, load_balance_cap=2, *, cfg=None, mac_effici
         'satisfaction_fairness': fairness,
         'associated_client_ratio': float(summary['associated_clients'] / len(rows)) if rows else None,
         'mesh_connected': float(network['mesh_connected']),
-        'load_balance': load_balance_score(rows, load_balance_cap) if len(satisfaction) else None,
+        'load_balance': load_balance_score(rows, load_balance_cap,
+            (settings or {}).get('LOAD_BALANCE_OVERLOAD_STRENGTH')) if len(satisfaction) else None,
         'sinr_margin': (sinr_margin_score(rows, cfg, mac_efficiency, settings)
                         if len(satisfaction) and all(all(key in row for key in
                             ('ap', 'ru_tones', 'time_fraction', 'sinr_db')) for row in rows) else None),
+        # A final network state alone cannot reconstruct this trajectory cost.
+        'sinr_loss_sum': float(sinr_loss_sum) if sinr_loss_sum is not None else None,
     }
 
 
@@ -87,14 +93,15 @@ def summarize_trials(trials, bootstrap_samples=2000, seed=2026):
                'scope': 'conditional on this trained model and the sampled evaluation scenarios'}
     for method in METHOD_LABELS:
         summary['methods'][method] = {
-            key: describe([trial[method]['metrics'][key] for trial in trials], rng, bootstrap_samples)
+            key: describe([trial[method]['metrics'].get(key) for trial in trials], rng, bootstrap_samples)
             for key, _, _ in ANALYSIS_METRICS}
     for key, _, _ in ANALYSIS_METRICS:
         differences = [trial['gnn_cnn']['metrics'][key] - trial['random']['metrics'][key]
-                       for trial in trials if trial['gnn_cnn']['metrics'][key] is not None
-                       and trial['random']['metrics'][key] is not None]
+                       for trial in trials if trial['gnn_cnn']['metrics'].get(key) is not None
+                       and trial['random']['metrics'].get(key) is not None]
         stats = describe(differences, rng, bootstrap_samples)
-        stats.update(win_rate=float(np.mean(np.asarray(differences) > 1e-9)) if differences else None,
+        oriented = -np.asarray(differences) if key in LOWER_IS_BETTER_METRICS else np.asarray(differences)
+        stats.update(win_rate=float(np.mean(oriented > 1e-9)) if differences else None,
                      tie_rate=float(np.mean(np.abs(differences) <= 1e-9)) if differences else None)
         summary['paired_difference_gnn_minus_random'][key] = stats
     return summary

@@ -22,7 +22,7 @@ def run_network_environment(ap_positions, client_positions, client_demands, rssi
                                                    mac_efficiency=mac_efficiency)
     for row, inspected in zip(allocations, links):
         selected = inspected['links'][row['ap']] if row['ap'] >= 0 else None
-        for key in ('rssi_dbm', 'interference_mw', 'interference_dbm', 'noise_dbm',
+        for key in ('rssi_dbm', 'interference_mw', 'raw_interference_mw', 'interference_weight', 'interference_dbm', 'noise_dbm',
                     'noise_interference_dbm'):
             row[key] = selected[key] if selected is not None else None
     reference = calculate_link_capacity(37.0, mac_efficiency,

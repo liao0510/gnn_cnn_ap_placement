@@ -3,9 +3,18 @@
 目前 AP-AP 使用 SNR、AP-client 使用 SINR；新環境與重新訓練要求見 [SINR_MODEL.md](SINR_MODEL.md)。
 以下 PPO 流程不變，舊 SNR 模型不能直接當成新環境模型載入。
 
-目前模型架構為 `gnn_cnn_client_ap_attention_v4`，已新增直接的 AP 空間融合；詳見 `AP_ATTENTION.md`。v3 權重保留，但不能直接作為 v4 權重載入，須重新訓練。
+目前預設模型入口為 `networks.gnn_cnn_multiscale.network`，輸入版本為
+`interference_pairs_v6`：原35欄加上參考SINR及逐對AP→client干擾，MAX_NODES=64時為676維。
+第五項已替換為AP放置造成的SINR損失，輸入與網路不變；配對特徵與版本比較見 `NETWORK_MODELS.md`。
+切回 `sinr_margin_v4` 可重跑原35維基準。新輸入需要重新訓練；指定舊checkpoint仍依其快照重建。
 
 在專案目錄執行 `python GNN_CNN_DRL_train.py`。主要設定都在 `config.py`：
+
+CNN/GNN 隱藏通道、投影與融合維度也集中在 config。`TRAIN_NETWORK_VARIANTS=None`
+使用當前寬度，填命名覆寫列表則與 `TRAIN_MODEL_MODULES` 交叉訓練，每次獨立存檔；
+只比較主模型時將 `TRAIN_MODEL_MODULES=None`。範例見
+[通道維度與批次比較](NETWORK_MODELS.md#通道維度與批次比較)。`run_training()` 仍只跑一組，
+不改既有 LR/gamma 迴圈呼叫方式。這次只參數化寬度，PPO 與環境計算不變。
 
 | 設定 | 預設 | 意義 |
 | --- | --- | --- |
@@ -42,11 +51,65 @@
 
 每個驗證情境放完所有 AP 後計分，再取情境平均：
 
-`score = COVERAGE_REWARD_WEIGHT × coverage + THROUGHPUT_REWARD_WEIGHT × mean_satisfaction + CONNECTIVITY_REWARD_WEIGHT × mesh_connectivity + LOAD_BALANCE_REWARD_WEIGHT × load_balance + SINR_MARGIN_REWARD_WEIGHT × sinr_margin`
+`score = COVERAGE_REWARD_WEIGHT × coverage + THROUGHPUT_REWARD_WEIGHT × mean_satisfaction + LOAD_BALANCE_REWARD_WEIGHT × load_balance - SINR_LOSS_REWARD_WEIGHT × sinr_loss_sum`
 
-目前權重為 `0.20 / 0.45 / 0.10 / 0.15 / 0.10`。`mean_satisfaction` 是每位 client 的 `min(實際 throughput / demand, 1)` 平均；`mesh_connectivity` 是最大連通 AP 群的 AP 數／全部 AP 數。第五項為需求 SINR 餘裕，詳見 [SINR_MARGIN.md](SINR_MARGIN.md)。這裡評估最終部署成果；訓練每步使用增量 reward 與下述 True/False conn 定義。沒有 clients 時 throughput/load/margin項視為 0。分數相同時保留較早模型。
+目前係數依序為 `0.20 / 0.50 / 0.20 / 0.10`，最後一項是直接扣除的歷程成本。
+Mesh connectivity 改為放置限制，不參與新訓練的 reward/objective，其餘權重不重新正規化。
+`mean_satisfaction` 是每位 client 的 `min(實際 throughput / demand, 1)` 平均；
+`mesh_connectivity` 是最大連通 AP 群的 AP 數／全部 AP 數。
+`sinr_loss_sum=sum(H_t)`，不是最後一步H、不是ΔH，也不除以AP數。
+正向三項上限合計0.9，不補常數或裁切驗證分數。沒有clients時throughput/load按0計，損失為0。
+分數相同時保留較早模型；舊快照仍按保存的SINR餘裕權重計分。
 
-Connectivity reward 的第一顆 AP 視為 Mesh 起點，`conn=1`；後續 AP 連到放置前的 serving mesh 才是 1，未連入則為 0。這個 conn 仍乘上 `CONNECTIVITY_REWARD_WEIGHT`（目前 0.1），所以第一顆 AP 的 connectivity 加分為 0.1。訓練圖右下角為每個 episode 的 conn 平均：五顆 AP 都成功時，`[1,1,1,1,1]` 的平均為 1.0。它仍與最終 `mesh_connectivity` 不同；例如較早未連入的 AP 後來被其他 AP 橋接，最終 Mesh 可以完全連通，但較早的 conn 不會回溯加分。此規則適用新訓練與新 predict，既有訓練紀錄保持當時的實際 reward。
+## 第五項：AP放置造成的SINR損失（2026-11-22）
+
+保護集合是放置前已關聯AP且原始demand>0的所有client，包含尚未達標者。
+每次實際放置後，環境照常重算所有AP干擾、client關聯、SINR、MCS、RU與throughput。
+比較放置前後「各自實際服務AP」的SINR，不凍結原關聯；換AP後SINR提升不扣分。
+
+```
+仍連線：h_u = min(max(SINR_before - SINR_after, 0) / SINR_LOSS_SCALE_DB, 1)
+放置後斷線：h_u = 1（dB差無法定義，個別明細記null）
+原本未連線、或demand=0：h_u = 0
+H_t = sum(h_u) / 全部正需求client數（包含原本未連線者）
+沒有正需求client、或第一顆AP前沒有連線：H_t = 0
+r_t = 0.20ΔC + 0.50ΔS + 0.20ΔL - 0.10 H_t
+```
+
+`SINR_LOSS_REWARD_WEIGHT=0.10`、`SINR_LOSS_SCALE_DB=10.0`由config控制。
+例如10個正需求client中，1人的SINR下降5dB，H=0.05、額外reward=-0.005；
+下降超過10dB或斷線，單人的H貢獻最多0.1、額外reward最多-0.01。
+每個client先算損失再加總，SINR改善不抵銷其他client的損失；恢復連線不退還過去成本。
+既有SINR餘裕仍作特徵／診斷，`SINR_MARGIN_REWARD_WEIGHT=0`，不可同時啟用兩個第五項。
+
+這是學習避免破壞既有鏈路的偏好，不是候選位置試放、干擾功率加總、距離硬限制，
+也不保證每次放置throughput都不下降。無法保護尚未連線者，仍由coverage與satisfaction提供服務誘因；
+SINR未變但RU縮小的損失由satisfaction反映。這是路徑相關成本，可能影響部署順序。
+PPO仍對未來reward折扣；驗證使用未折扣sum(H_t)，其他三項使用最終指標。
+
+training_history保存每步`sinr_loss`、`sinr_loss_reward`、當前episode累積`sinr_loss_sum`、
+`sinr_loss_protected_clients`與`sinr_loss_disconnected_clients`；訓練圖的SINR loss為每episode步驟平均。
+rollout與mini-batch JSON保存各episode累積成本的平均`sinr_loss_sum`，終端同步列印。
+validation_history保存各情境累積成本平均，best_validation_trials與batch trials另保存
+`sinr_loss_history`（逐步逐client明細）。單次predict的明細在history[].reward_parts。
+batch比較中此成本越低越好，paired difference為model-random，負值是改善。
+
+## Mesh 連通硬性限制（2026-11-27）
+
+`REQUIRE_MESH_CONNECTIVITY=True`：第一顆 AP 自行建立 Mesh；第 t 顆（t>=2）
+只能放在至少與既有 Mesh 中一顆 AP 有合格雙向鏈路的位置。
+限制為 `sum(e[t,j] for j in M[t-1]) >= 1`，不要求與所有 AP 直接連線。
+鏈路仍使用既有 AP-AP SNR、RSSI 截斷範圍及 `MESH_SNR_THRESHOLD_DB`。
+先將牆體／禁放區／AP及client占用位置遮罩與 Mesh 合法位置取交集，再抽樣或 argmax。
+PPO 保存並重用此遮罩，不改動網路特徵、AP-client SINR、MCS、RU、throughput 或 PPO 算法。
+沒有 Mesh 合法位置時明確報錯，不放寬限制、不自動重抽第一顆 AP 或縮減 AP 數。
+
+`CONNECTIVITY_REWARD_WEIGHT=0` 保留作舊快照相容；硬性限制啟用時即使誤設為正值，
+仍不給 connectivity reward，也不加入驗證總分。第一顆的 `conn=1` 只是診斷指標。
+Mesh connectivity、conn、鄰接矩陣與其他既有特徵／圖表均保留。
+訓練、驗證、單次／批次預測和隨機對照都依該次快照使用相同限制。
+舊快照沒有此參數時，明確指定舊模型仍重現當時的軟性連通及原有權重；
+自動挑選最新模型會篩選與目前限制一致的模型，需重新訓練才能取得新制模型。
 
 驗證及一般 checkpoint 都在更新完成後執行。例如 rollout 間隔 32、驗證間隔 100，驗證在 EP 128、224、320 等完整 rollout 訓練完成後進行，而最後 EP 2000 一定驗證。因此印出的最佳 episode 是「已訓練至該 episode 的已驗證模型」，不代表逐一驗證了每個 episode。
 
@@ -90,6 +153,39 @@ PPO 的實作參考 [Schulman 等人的 PPO 原始論文](https://arxiv.org/abs/
 load balance分數與增量存入training_history；rollout/minibatch紀錄、驗證與batch報表也記錄load balance。舊checkpoint沒有load權重時沿用其保存的三項權重，預設load權重0，不回寫原紀錄。
 
 此分數不限制AP只能服務2人、不改SINR或RU；其他AP/client預算下可能無法達1，需按實驗需求設定cap。新objective的效果需要重新訓練驗證。
+
+## 2026-11-25：第四項改為可調超載扣分
+
+新訓練預設 `LOAD_BALANCE_OVERLOAD_STRENGTH=1.0`，`LOAD_BALANCE_CLIENT_CAP=2`。
+令正需求client總數為U，已連線者為A，AP i的正需求服務人數為n_i：
+
+```text
+E = sum_i max(n_i - LOAD_BALANCE_CLIENT_CAP, 0)
+L = (A/U) * max(0, 1 - 0.2 * LOAD_BALANCE_OVERLOAD_STRENGTH * E)
+```
+
+沒有正需求client時，reward用0、報表用None。零需求client不佔人數，未連線client保留在U。
+以下例子假設全員連線；兩台各3人與一台4人都算超額2人，不是每台AP各自算分再平均。
+
+|超載情況（其他AP均不超過2人）|參數1|參數2|
+|---|---|---|
+|沒有超載|1.0|1.0|
+|一台AP連3人|0.8|0.6|
+|一台AP連4人，或兩台各連3人|0.6|0.2|
+|一台AP連5人|0.4|0.0|
+
+若只有80%正需求client連線且超額1人，參數1時L=0.8×0.8=0.64。
+可填非負小數；0表示只用連線率，None表示重跑歷史capped-association算法。
+這是對超額人數的偏好，並未強制限制每AP連線數；較大參數會提高避免超載的取捨。
+尤其當多接一人造成L下降，仍需由throughput等其他objective共同決定是否值得服務，
+不能把L當成throughput達標的保證。超載較多而分數歸零後，此項也不再區分更嚴重超載。
+
+第四項權重仍是0.15，逐步reward仍用 `0.15*(L_after-L_before)`；
+例如從一台AP連3人變成不超載，參數1時此項reward為0.15×0.2=0.03。
+訓練、固定驗證、最佳模型選擇、單次預測、批次對照及圖表均沿用同一算法與保存參數。
+版本為 `placement_sinr_loss_load_penalty_v2`。新快照會保存參數；舊快照若缺少此參數，
+仍使用原 `sum(min(n_i,cap))/U`，不繼承目前config的強度，也不改寫歷史數據。
+既有best模型不重新評選；新分數的訓練效果需重新訓練比較。
 
 # 2026-11-19：第五個 objective 與 AP 特徵
 

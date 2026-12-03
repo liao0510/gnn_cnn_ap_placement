@@ -27,6 +27,12 @@ def sample(features, h=17, w=19):
 
 
 class EarlyMultiscaleTests(unittest.TestCase):
+    def setUp(self):
+        # Freeze this historic v4 regression; v6 has separate pair tests.
+        active = patch.object(config, 'STATE_FEATURE_VERSION', MARGIN_STATE_VERSION)
+        active.start()
+        self.addCleanup(active.stop)
+
     def tearDown(self):
         tf.keras.backend.clear_session()
 

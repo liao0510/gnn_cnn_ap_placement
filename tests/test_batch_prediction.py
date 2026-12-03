@@ -117,7 +117,10 @@ class BatchWorkflowTests(unittest.TestCase):
                 # saved physical scales used to train this checkpoint.
                 report = single.run_prediction(run / 'model.keras')
             self.assertEqual(report['ap_positions'], result['trials'][0]['gnn_cnn']['ap_positions'])
-            self.assertEqual(final_metrics(report['coverage'], report['network']),
+            self.assertAlmostEqual(report['sinr_loss_sum'],
+                sum(step['reward_parts']['sinr_loss'] for step in report['history']))
+            self.assertEqual(final_metrics(report['coverage'], report['network'],
+                                           sinr_loss_sum=report['sinr_loss_sum']),
                              result['trials'][0]['gnn_cnn']['metrics'])
 
     def test_invalid_settings_fail_before_loading_model(self):

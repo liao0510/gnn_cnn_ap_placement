@@ -14,6 +14,7 @@ from training_method.Network_state import build_state
 from training_method.State_schema import state_spec, LEGACY_STATE_VERSION, GAP_STATE_VERSION
 from training_method.Client_gap_features import client_gap_rows, required_sinr
 from training_method.Experiment import create_run, latest_model, validate_model_snapshot
+from networks.catalog import model_spec
 
 
 class GapFeatureTests(unittest.TestCase):
@@ -123,7 +124,7 @@ class GapFeatureTests(unittest.TestCase):
 
     def test_old_snapshots_default_to_15_dimensions_and_invalid_versions_are_rejected(self):
         self.assertEqual(state_spec({})['node_features'], 15)
-        self.assertEqual(state_spec()['node_features'], 35)
+        self.assertEqual(state_spec()['node_features'], 58+10*config.MAX_NODES)
         with self.assertRaises(ValueError): state_spec({'STATE_FEATURE_VERSION': 'invalid'})
         bad = dict(config.snapshot(), ACCESS_SINR_GAP_SCALE_DB=0)
         with self.assertRaises(ValueError): state_spec(bad)
@@ -131,6 +132,7 @@ class GapFeatureTests(unittest.TestCase):
     def test_latest_model_filters_feature_version_separately_from_architecture(self):
         with tempfile.TemporaryDirectory() as folder:
             legacy = dict(config.snapshot(), STATE_FEATURE_VERSION=LEGACY_STATE_VERSION)
+            legacy['MODEL_ARCHITECTURE'] = model_spec(config.MODEL_MODULE, LEGACY_STATE_VERSION)['architecture']
             old_run = create_run(folder, 'old', 'model.keras', legacy, radio.snapshot())
             (old_run / 'model.keras').touch()
             with self.assertRaises(FileNotFoundError): latest_model(folder)

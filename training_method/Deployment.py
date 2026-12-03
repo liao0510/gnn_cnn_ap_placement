@@ -9,6 +9,8 @@ from training_method.Network_state import build_state
 from training_method.Prediction_analysis import final_metrics
 from training_method.Sinr_margin import margin_rows
 from training_method.AP_context_features import ap_interference_harm
+from training_method.Sinr_loss import placement_sinr_loss
+from training_method.Mesh_constraint import MeshPlacementConstraint
 
 
 def json_safe(value):
@@ -44,17 +46,19 @@ def evaluate_deployment(walls, forbidden, clients, demands, ap_count, simulator,
     """Same argmax policy and physical environment as the single predictor.
 
     With policy=None, place APs uniformly without replacement using the same
-    wall/forbidden/occupied mask. Neither method forces mesh connectivity.
+    wall/forbidden/occupied and saved Mesh constraint as the policy.
     """
     if policy is None and rng is None:
         raise ValueError('Random baseline requires its own RNG')
-    aps, maps = [], []
+    aps, maps, loss_history = [], [], []
     net = run_network_environment(aps, clients, demands, maps, cfg,
                                   mac_efficiency=radio_settings['MAC_EFFICIENCY'])
     total = mesh_rssi_map(maps, net['in_mesh'], walls.shape)
     width = walls.shape[1]
+    constraint = MeshPlacementConstraint(feature_settings, cfg, walls.shape)
     for step in range(ap_count):
-        available = placement_mask(walls, forbidden, aps + clients)
+        previous_allocations = net['allocation_results']
+        available = constraint.apply(placement_mask(walls, forbidden, aps + clients))
         if policy is None:
             index = int(rng.choice(np.flatnonzero(available)))
         else:
@@ -73,12 +77,17 @@ def evaluate_deployment(walls, forbidden, clients, demands, ap_count, simulator,
         maps.append(as_numpy(signal))
         net = run_network_environment(aps, clients, demands, maps, cfg,
                                       mac_efficiency=radio_settings['MAC_EFFICIENCY'])
+        constraint.record_ap(position, maps[-1], net, simulator, prepare_next=step + 1 < ap_count)
+        loss = placement_sinr_loss(previous_allocations, net['allocation_results'], feature_settings or {})
+        loss_history.append(dict(step=step + 1, position=position, **loss))
         total = mesh_rssi_map(maps, net['in_mesh'], walls.shape)
     coverage = coverage_score(total, radio_settings['COVERAGE_THRESHOLD_DBM'], walls == 0)
     cap = (feature_settings or {}).get('LOAD_BALANCE_CLIENT_CAP', 2)
     diagnostics = margin_rows(net['allocation_results'], cfg, radio_settings['MAC_EFFICIENCY'], feature_settings)
     return json_safe({'ap_positions': aps, 'metrics': final_metrics(coverage, net, cap,
-                          cfg=cfg, mac_efficiency=radio_settings['MAC_EFFICIENCY'], settings=feature_settings),
+                          cfg=cfg, mac_efficiency=radio_settings['MAC_EFFICIENCY'], settings=feature_settings,
+                          sinr_loss_sum=sum(row['sinr_loss'] for row in loss_history)),
+                      'sinr_loss_history': loss_history,
                       'mesh_edges': net['mesh_edges'], 'mesh_components': net['mesh_components'],
                       'in_mesh': net['in_mesh'],
                       'ap_interference_harm': ap_interference_harm(net, len(aps), cfg),

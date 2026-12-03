@@ -8,6 +8,8 @@ from training_method.Client_gap_features import client_gap_rows
 from training_method.Link_relation_features import RELATION_STATE_VERSION, pack_link_relations
 from training_method.AP_context_features import (MARGIN_STATE_VERSION, MARGIN_RELATION_STATE_VERSION,
                                                 populate_context)
+from training_method.Interference_features import INTERFERENCE_STATE_VERSION, pack_interference_pairs
+from training_method.Resource_features import RESOURCE_STATE_VERSION, populate_resources, resource_raster
 
 # Channels 0..5 retain their spatial roles; channel 3 now tracks remaining demand.
 REMAINING_DEMAND_CHANNEL = 3
@@ -96,7 +98,7 @@ def build_state(walls, forbidden, ap_positions, client_positions, client_demands
     normalizer = NetworkNormalizer(network_data['rate_reference_mbps'])
     settings = config.snapshot() if feature_settings is None else feature_settings
     schema = state_spec(settings)
-    if schema['version'] in (RELATION_STATE_VERSION, MARGIN_RELATION_STATE_VERSION):
+    if 'relation_slots' in schema:
         if ap_count + client_count > schema['relation_slots']:
             raise ValueError('Saved link-relation MAX_NODES cannot fit all APs and clients')
         max_nodes = min(max_nodes, schema['relation_slots'])
@@ -190,13 +192,21 @@ def build_state(walls, forbidden, ap_positions, client_positions, client_demands
             nodes[index, DEMAND_SINR_GAP_FEATURE] = min(gap['demand_gap_db'] / scales[1], 1.)
             nodes[index, DEMAND_STATUS_KNOWN_FEATURE] = float(gap['demand_known'])
             nodes[index, RESOURCE_FEASIBLE_FEATURE] = float(gap['resource_feasible'])
-        if schema['version'] in (MARGIN_STATE_VERSION, MARGIN_RELATION_STATE_VERSION):
+        if schema['version'] in (MARGIN_STATE_VERSION, MARGIN_RELATION_STATE_VERSION, INTERFERENCE_STATE_VERSION, RESOURCE_STATE_VERSION):
             populate_context(nodes, ap_positions, client_positions, network_data, cfg,
                              mac_efficiency, settings, grid_size)
         if schema['version'] in (RELATION_STATE_VERSION, MARGIN_RELATION_STATE_VERSION):
             pack_link_relations(nodes, network_data, ap_count, schema['relation_slots'],
                                 normalizer, cfg, scales[0], mac_efficiency,
                                 core_width=schema['core_node_features'])
+        if schema['version'] in (INTERFERENCE_STATE_VERSION, RESOURCE_STATE_VERSION):
+            pack_interference_pairs(nodes, network_data, ap_count, schema['relation_slots'],
+                                    normalizer, cfg, settings['INTERFERENCE_LOSS_SCALE_DB'],
+                                    core_width=schema['core_node_features'])
+        if schema['version'] == RESOURCE_STATE_VERSION:
+            populate_resources(nodes, network_data, cfg, mac_efficiency, settings, ap_count)
+            raster = resource_raster(raster, nodes, ap_positions, client_positions, grid_size,
+                                     settings, demand_density_maps)
     adjacency[:ap_count, :ap_count] += network_data['mesh_adjacency']
     degree = adjacency.sum(axis=1)
     inverse = 1.0 / np.sqrt(degree)

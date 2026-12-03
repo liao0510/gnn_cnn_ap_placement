@@ -1,9 +1,13 @@
-"""Versioned shapes; defaults describe v4, state_spec resolves each snapshot."""
+"""Versioned state shapes; saved snapshots retain their original layout."""
 import math
 from training_method.Link_relation_features import (RELATION_STATE_VERSION,
                                                     CORE_NODE_FEATURES, RELATION_FEATURES)
 from training_method.AP_context_features import (MARGIN_STATE_VERSION, MARGIN_RELATION_STATE_VERSION,
                                                 MARGIN_NODE_FEATURES, FEATURE_SCALES)
+from training_method.Interference_features import (INTERFERENCE_STATE_VERSION,
+    INTERFERENCE_CORE_FEATURES, INTERFERENCE_PAIR_FEATURES)
+from training_method.Resource_features import (RESOURCE_STATE_VERSION, RESOURCE_CORE_FEATURES,
+                                               RESOURCE_CNN_CHANNELS)
 LEGACY_STATE_VERSION = 'residual_demand_v1'
 GAP_STATE_VERSION = 'sinr_gap_v2'
 CNN_CHANNELS = 9
@@ -12,6 +16,8 @@ NODE_FEATURES = MARGIN_NODE_FEATURES
 VERSIONS = {LEGACY_STATE_VERSION: LEGACY_NODE_FEATURES, GAP_STATE_VERSION: 21,
             MARGIN_STATE_VERSION: MARGIN_NODE_FEATURES, MARGIN_RELATION_STATE_VERSION: MARGIN_NODE_FEATURES}
 VERSIONS[RELATION_STATE_VERSION] = CORE_NODE_FEATURES
+VERSIONS[INTERFERENCE_STATE_VERSION] = INTERFERENCE_CORE_FEATURES
+VERSIONS[RESOURCE_STATE_VERSION] = RESOURCE_CORE_FEATURES
 
 
 def state_spec(settings=None, *, snapshot=None):
@@ -34,19 +40,20 @@ def state_spec(settings=None, *, snapshot=None):
             value = settings.get(key)
             if not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
                 raise ValueError('{} must be positive and finite for sinr_gap_v2'.format(key))
-    if version in (MARGIN_STATE_VERSION, MARGIN_RELATION_STATE_VERSION):
+    if version in (MARGIN_STATE_VERSION, MARGIN_RELATION_STATE_VERSION, INTERFERENCE_STATE_VERSION, RESOURCE_STATE_VERSION):
         for key in FEATURE_SCALES:
             value = settings.get(key)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
                 raise ValueError('{} must be positive and finite for margin states'.format(key))
-    result = {'version': version, 'cnn_channels': CNN_CHANNELS, 'node_features': VERSIONS[version]}
-    if version in (RELATION_STATE_VERSION, MARGIN_RELATION_STATE_VERSION):
+    result = {'version': version, 'cnn_channels': RESOURCE_CNN_CHANNELS if version == RESOURCE_STATE_VERSION else CNN_CHANNELS, 'node_features': VERSIONS[version]}
+    if version in (RELATION_STATE_VERSION, MARGIN_RELATION_STATE_VERSION, INTERFERENCE_STATE_VERSION, RESOURCE_STATE_VERSION):
         slots = settings.get('MAX_NODES')
         if type(slots) is not int or slots < 1:
             raise ValueError('Link-relation state requires a positive integer MAX_NODES')
         core = VERSIONS[version]
-        result.update(core_node_features=core, relation_features=RELATION_FEATURES,
-                      relation_slots=slots, node_features=core+slots*RELATION_FEATURES)
+        relations = INTERFERENCE_PAIR_FEATURES if version in (INTERFERENCE_STATE_VERSION, RESOURCE_STATE_VERSION) else RELATION_FEATURES
+        result.update(core_node_features=core, relation_features=relations,
+                      relation_slots=slots, node_features=core+slots*relations)
     if saved is not None and any(saved.get(key) != value for key, value in result.items()):
         raise ValueError('Checkpoint state feature dimensions disagree')
     return result

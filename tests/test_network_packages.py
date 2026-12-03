@@ -19,15 +19,16 @@ from networks.common.lightweight import NodeRaster
 from training_method.Experiment import create_run, latest_model, validate_model_snapshot
 from training_method.Network_policy import build_policy_model, masked_log_probabilities
 from training_method.Network_state import CNN_CHANNELS, NODE_FEATURES
+from training_method.State_schema import state_spec
 
 
 def sample(height=7, width=9):
     rng = np.random.default_rng(44)
-    nodes = rng.random((1, 5, NODE_FEATURES), dtype=np.float32)
+    nodes = rng.random((1, 5, state_spec()['node_features']), dtype=np.float32)
     nodes[..., :2] = 0
     nodes[0, 0, 0] = 1
     nodes[0, 1:3, 1] = 1
-    return [rng.random((1, height, width, CNN_CHANNELS), dtype=np.float32), nodes,
+    return [rng.random((1, height, width, state_spec()['cnn_channels']), dtype=np.float32), nodes,
             np.eye(5, dtype=np.float32)[None], np.array([[1, 1, 1, 0, 0]], np.float32)]
 
 
@@ -38,6 +39,7 @@ class NetworkPackageTests(unittest.TestCase):
     def test_config_path_alone_selects_architecture_and_snapshot(self):
         for module, (version, _) in MODELS.items():
             with self.subTest(module=module), patch.object(config, 'MODEL_MODULE', module):
+                version = model_spec(module)['architecture']
                 self.assertEqual(config.MODEL_ARCHITECTURE, version)
                 self.assertEqual(config.snapshot()['MODEL_ARCHITECTURE'], version)
                 model = build_network()
@@ -197,9 +199,13 @@ class ModelWorkflowTests(unittest.TestCase):
                         self.assertEqual(len(history['episode']), 2)
                         self.assertEqual(report['model_module'], module)
                         self.assertEqual(len(report['ap_positions']), 2)
+                        self.assertTrue(report['network']['mesh_connected'])
+                        self.assertTrue(all(row['new_ap_connected'] for row in report['history']))
                         self.assertEqual(len(result['trials']), 1)
+                        for method in ('gnn_cnn', 'random'):
+                            self.assertEqual(result['trials'][0][method]['metrics']['mesh_connectivity'], 1.)
                         self.assertEqual(plot.call_args.kwargs['model_label'], model_spec(module)['label'])
                         metadata = json.loads((Path(result['output_dir'])/'evaluation_config.json').read_text(encoding='utf-8'))
                         self.assertEqual(metadata['model_module'], module)
-                        self.assertEqual(metadata['model_architecture'], MODELS[module][0])
+                        self.assertEqual(metadata['model_architecture'], model_spec(module)['architecture'])
                     tf.keras.backend.clear_session()

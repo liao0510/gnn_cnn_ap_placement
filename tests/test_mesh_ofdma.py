@@ -11,6 +11,7 @@ from method.Cal_link_capacity import calculate_link_capacity, RU_LAYOUTS, RU_DAT
 from method.Cal_throughput_allocation import allocate_throughput, txop_allocation
 from training_method.Network_environment import run_network_environment
 from training_method.Network_state import build_state, CNN_CHANNELS, NODE_FEATURES
+from training_method.State_schema import state_spec
 from training_method.Network_reward import (mesh_rssi_map, coverage_score, calculate_reward,
                                             new_ap_connected_to_mesh)
 from training_method.Experiment import latest_model, create_run
@@ -18,7 +19,7 @@ from training_method.Experiment import latest_model, create_run
 
 class MeshTests(unittest.TestCase):
     def setUp(self):
-        self.cfg = ChannelConfig()
+        self.cfg = ChannelConfig(mesh_snr_threshold_db=4., client_sinr_threshold_db=4.)
         self.noise = calculate_noise_dbm(self.cfg)
 
     def maps(self, rows):
@@ -59,8 +60,8 @@ class MeshTests(unittest.TestCase):
         self.assertEqual(coverage_score(total), 0)
         self.assertEqual(net['connected_AP'], [-1])
         state = build_state(walls, walls, [], [(1, 0)], [100], total, net, 0, 3, 4)
-        self.assertEqual(state['map'].shape, (2, 3, CNN_CHANNELS))
-        self.assertEqual(state['nodes'].shape, (4, NODE_FEATURES))
+        self.assertEqual(state['map'].shape, (2, 3, state_spec()['cnn_channels']))
+        self.assertEqual(state['nodes'].shape, (4, state_spec()['node_features']))
         self.assertEqual(state['nodes'][0, 10], 0)
         self.assertTrue(all(np.all(np.isfinite(value)) for value in state.values()))
 
@@ -82,7 +83,7 @@ class MeshTests(unittest.TestCase):
     def test_satisfaction_drop_is_penalized(self):
         _, parts = calculate_reward(0.5, 0.5, [{'satisfaction_ratio': 0.5, 'demand_mbps': 100, 'ap': 0}], True,
                                      [{'satisfaction_ratio': 1.0, 'demand_mbps': 100, 'ap': 0}],
-                                     dict(config.reward_settings(), SINR_MARGIN_REWARD_WEIGHT=0.))
+                                     dict(config.reward_settings(), SINR_MARGIN_REWARD_WEIGHT=0., SINR_LOSS_REWARD_WEIGHT=0.))
         self.assertLess(parts['throughput'], 0)
 
     def connection_reward(self, rows):

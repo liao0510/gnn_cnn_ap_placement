@@ -14,6 +14,7 @@ from networks.catalog import snapshot_spec
 from training_method.State_schema import state_spec
 from training_method.Network_policy import build_policy_model, masked_log_probabilities, placement_mask
 from training_method.Network_environment import run_network_environment
+from training_method.Mesh_constraint import MeshPlacementConstraint, requires_mesh
 from training_method.Network_state import build_state
 from training_method.Load_balance import load_balance_score
 from training_method.Sinr_margin import sinr_margin_score, margin_rows
@@ -90,6 +91,7 @@ def run_prediction(model_path=None):
                            ray_steps=training_settings['RSSI_RAY_STEPS'],
                            row_chunk=training_settings['RSSI_ROW_CHUNK'])
     aps, maps, history = [], [], []
+    constraint = MeshPlacementConstraint(training_settings, cfg, walls.shape)
 
     def evaluate():
         return run_network_environment(aps, clients, demands, maps, cfg,
@@ -107,7 +109,7 @@ def run_prediction(model_path=None):
                             grid_size_meters=radio_settings['GRID_SIZE_METERS'],
                             channel_cfg=cfg, mac_efficiency=radio_settings['MAC_EFFICIENCY'])
         inputs = [state[key][None] for key in ('map', 'nodes', 'adjacency', 'mask')]
-        available = placement_mask(walls, forbidden, aps + clients)
+        available = constraint.apply(placement_mask(walls, forbidden, aps + clients))
         logits, value = policy(inputs, training=False)
         log_probs = masked_log_probabilities(logits, available[None]).numpy()[0, :, :, 0]
         index = int(np.argmax(log_probs))
@@ -118,6 +120,7 @@ def run_prediction(model_path=None):
         signal, _ = simulator.calculate_signal_map(position)
         maps.append(as_numpy(signal))
         net = evaluate()
+        constraint.record_ap(position, maps[-1], net, simulator, prepare_next=step + 1 < ap_count)
         new_ap_connected = new_ap_connected_to_mesh(net['mesh_adjacency'], previous_in_mesh)
         total = mesh_rssi_map(maps, net['in_mesh'], walls.shape)
         coverage = coverage_score(total, threshold, walls == 0)
@@ -133,19 +136,27 @@ def run_prediction(model_path=None):
                         'network_summary': dict(net['network_summary'])})
         print(f'AP {step + 1}/{ap_count}: {position}, edges={len(net["mesh_edges"])}, '
               f'coverage={coverage:.1%}, conn={parts["connectivity"]:.0f}, reward={reward:.4f}')
-    report = json_safe({'environment_version': config.ENVIRONMENT_VERSION,
+    report = json_safe({'environment_version': saved['environment_version'],
+                       'sinr_loss_sum': sum(row['reward_parts']['sinr_loss'] for row in history),
                        'state_features': state_spec(snapshot=saved),
                        'model_architecture': saved['model_architecture'],
                        'model_module': snapshot_spec(saved)['module'],
+                       'network_settings': model.network_settings,
+                       'network_variant': saved.get('network_variant', 'default'),
                        'model_path': str(model_path), 'map_path': str(map_path),
                        'seed': settings['PREDICT_RANDOM_SEED'], 'training_run_id': saved['run_id'],
                        'ap_positions': aps, 'client_positions': clients, 'client_demands': demands,
                        'initial_coverage': initial_coverage, 'coverage': coverage,
                        'coverage_threshold_dbm': threshold, 'radio_config': radio_settings,
                        'assumptions': {'serving_mesh': 'largest_connected_component',
-                                       'connectivity_reward': 'first_ap_is_mesh_seed_else_join_previous_serving_mesh',
-                                       'mesh_link_metric': 'SNR', 'access_link_metric': 'SINR',
-                                       'mesh_noise_limited': True,
+                                       'require_mesh_connectivity': requires_mesh(training_settings),
+                                       'connectivity_reward': ('disabled_mesh_is_hard_constraint'
+                                           if requires_mesh(training_settings) else
+                                           'first_ap_is_mesh_seed_else_join_previous_serving_mesh'),
+                                       'mesh_link_metric': cfg.mesh_link_metric, 'access_link_metric': 'SINR',
+                                       'mesh_noise_limited': cfg.mesh_interference_weight == 0,
+                                       'mesh_interference_weight': cfg.mesh_interference_weight,
+                                       'access_interference_weight': cfg.access_interference_weight,
                                        'access_interference_model': radio_settings['ACCESS_INTERFERENCE_MODEL'],
                                        'all_deployed_aps_always_transmit': True,
                                        'interferers_include_nonserving_mesh_aps': True,
@@ -154,8 +165,10 @@ def run_prediction(model_path=None):
                                        'ofdma_scheduler': radio_settings['OFDMA_SCHEDULER'],
                                        'equal_ru_sizes': True, 'demand_reclaims_idle_rus': False},
                        'load_balance': load_balance_score(
-                           net['allocation_results'], reward_settings['LOAD_BALANCE_CLIENT_CAP']),
+                           net['allocation_results'], reward_settings['LOAD_BALANCE_CLIENT_CAP'],
+                           reward_settings['LOAD_BALANCE_OVERLOAD_STRENGTH']),
                        'load_balance_client_cap': reward_settings['LOAD_BALANCE_CLIENT_CAP'],
+                       'load_balance_overload_strength': reward_settings['LOAD_BALANCE_OVERLOAD_STRENGTH'],
                        'sinr_margin': sinr_margin_score(net['allocation_results'], cfg,
                            radio_settings['MAC_EFFICIENCY'], reward_settings),
                        'client_margin_details': margin_rows(net['allocation_results'], cfg,

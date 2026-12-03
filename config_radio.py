@@ -1,4 +1,4 @@
-"""Reference-SNR AP mesh and full-band co-channel SINR downlink access.
+"""Independently weighted Mesh and Access SINR; no channel/packet scheduling.
 
 All deployed APs are always-on interferers, even outside the serving mesh or
 without associated clients. Flat fading / constant PSD keeps reference SINR
@@ -11,9 +11,12 @@ ACCESS_FREQUENCY_GHZ = 5.210
 ACCESS_BANDWIDTH_MHZ = 80
 TX_POWER_DBM = 20.0
 NOISE_FIGURE_DB = 7.0
-MESH_SNR_THRESHOLD_DB = 4.0
-CLIENT_SINR_THRESHOLD_DB = 4.0
-ACCESS_INTERFERENCE_MODEL = 'full_band_all_aps_always_on'
+MESH_SNR_THRESHOLD_DB = 13.0
+# 舊參數名稱保留相容；現在是雙向 Mesh SINR 門檻（Mesh weight=0 時為 SNR）。
+CLIENT_SINR_THRESHOLD_DB = 13.0
+ACCESS_INTERFERENCE_WEIGHT = 0.1667  # AP→Client 有效干擾係數：[0,1]；0=SNR，1=完整干擾。
+MESH_INTERFERENCE_WEIGHT = 0.1667    # AP→AP 有效干擾係數：[0,1]；0=SNR，1=完整干擾。
+ACCESS_INTERFERENCE_MODEL = 'weighted_full_band_all_aps_always_on'
 COVERAGE_THRESHOLD_DBM = -60.0
 GRID_SIZE_METERS = 0.1
 MAC_EFFICIENCY = 0.7
@@ -31,6 +34,12 @@ class ChannelConfig:
     access_interference_model: str = ACCESS_INTERFERENCE_MODEL
     spatial_streams: int = SPATIAL_STREAMS
     guard_interval_us: float = GUARD_INTERVAL_US
+    access_interference_weight: float = ACCESS_INTERFERENCE_WEIGHT
+    mesh_interference_weight: float = MESH_INTERFERENCE_WEIGHT
+
+    @property
+    def mesh_link_metric(self):
+        return 'SINR' if self.mesh_interference_weight > 0 else 'SNR'
 
     def __post_init__(self):
         if self.bandwidth_mhz not in (20, 40, 80, 160):
@@ -42,7 +51,10 @@ class ChannelConfig:
         if not all(math.isfinite(v) for v in (self.noise_figure_db,
                    self.mesh_snr_threshold_db, self.client_sinr_threshold_db)):
             raise ValueError('Noise figure, mesh SNR and client SINR thresholds must be finite')
-        if self.access_interference_model != 'full_band_all_aps_always_on':
+        for value in (self.access_interference_weight, self.mesh_interference_weight):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 <= value <= 1:
+                raise ValueError('Access/Mesh interference weights must be finite numbers in [0,1]')
+        if self.access_interference_model not in ('full_band_all_aps_always_on', 'weighted_full_band_all_aps_always_on'):
             raise ValueError('Unsupported access interference model')
 
 
@@ -54,10 +66,13 @@ def channel_config(settings=None):
     values = snapshot() if settings is None else settings
     if values['OFDMA_SCHEDULER'] != 'equal_ru_round_robin':
         raise ValueError('Unsupported OFDMA scheduler')
+    # Old snapshots MUST NOT inherit current weights: old Mesh=SNR, Access=full SINR.
     return ChannelConfig(bandwidth_mhz=values['ACCESS_BANDWIDTH_MHZ'],
                          noise_figure_db=values['NOISE_FIGURE_DB'],
                          mesh_snr_threshold_db=values['MESH_SNR_THRESHOLD_DB'],
                          client_sinr_threshold_db=values['CLIENT_SINR_THRESHOLD_DB'],
                          access_interference_model=values['ACCESS_INTERFERENCE_MODEL'],
                          spatial_streams=values['SPATIAL_STREAMS'],
-                         guard_interval_us=values['GUARD_INTERVAL_US'])
+                         guard_interval_us=values['GUARD_INTERVAL_US'],
+                         access_interference_weight=values.get('ACCESS_INTERFERENCE_WEIGHT', 1.0),
+                         mesh_interference_weight=values.get('MESH_INTERFERENCE_WEIGHT', 0.0))

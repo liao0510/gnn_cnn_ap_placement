@@ -36,7 +36,7 @@ def fixture(module='networks.gnn_cnn_multiscale.network', aps=((1, 1), (8, 1))):
         signal[7, 11] = -75. if i == 0 else -40.
     cfg = ChannelConfig()
     network = run_network_environment(aps, clients, [100., 100.], signals, cfg, mac_efficiency=.7)
-    with patch.multiple(config, MODEL_MODULE=module, MAX_NODES=8):
+    with patch.multiple(config, MODEL_MODULE=module, MAX_NODES=8, STATE_FEATURE_VERSION=MARGIN_STATE_VERSION):
         settings = config.snapshot()
     state = build_state(walls, walls, aps, clients, [100., 100.], np.full(walls.shape, -50.),
                         network, len(aps), 5, 8, feature_settings=settings,
@@ -46,7 +46,7 @@ def fixture(module='networks.gnn_cnn_multiscale.network', aps=((1, 1), (8, 1))):
 
 def make_model(settings):
     return build_network(snapshot=dict(training=settings, state_features=state_spec(settings),
-        model_module=settings['MODEL_MODULE'], model_architecture=model_spec(settings['MODEL_MODULE'])['architecture']))
+        model_module=settings['MODEL_MODULE'], model_architecture=model_spec(settings['MODEL_MODULE'], settings['STATE_FEATURE_VERSION'])['architecture']))
 
 
 class MarginScoreTests(unittest.TestCase):
@@ -73,7 +73,8 @@ class MarginScoreTests(unittest.TestCase):
 
     def test_margin_delta_penalizes_lost_headroom_without_repeating_bonus(self):
         settings = dict(config.reward_settings(), COVERAGE_REWARD_WEIGHT=0., THROUGHPUT_REWARD_WEIGHT=0.,
-                        CONNECTIVITY_REWARD_WEIGHT=0., LOAD_BALANCE_REWARD_WEIGHT=0.)
+                        CONNECTIVITY_REWARD_WEIGHT=0., LOAD_BALANCE_REWARD_WEIGHT=0.,
+                        SINR_MARGIN_REWARD_WEIGHT=.1, SINR_LOSS_REWARD_WEIGHT=0.)
         full, borderline = [allocation(26.)], [allocation(23.)]
         value, parts = calculate_reward(.5, .5, borderline, False, full, settings, mac_efficiency=.7)
         self.assertAlmostEqual(value, -.02)

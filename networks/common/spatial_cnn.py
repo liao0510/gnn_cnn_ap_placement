@@ -5,6 +5,7 @@
 """
 import tensorflow as tf
 from tensorflow.keras import layers
+from networks.settings import resolve_network_settings
 
 
 @tf.keras.utils.register_keras_serializable(package='APPlacement')
@@ -71,9 +72,10 @@ def conv_block(features, channels, name):
     return features
 
 
-def build_spatial_encoder(map_input):
+def build_spatial_encoder(map_input, network_settings=None):
     """Return one feature vector per original grid cell; no action downsampling."""
-    widths = (16, 24, 40, 64)
+    settings = resolve_network_settings(network_settings)
+    widths = settings['ATTENTION_CNN_CHANNELS']
     skips = []
     features = map_input
     for level, channels in enumerate(widths):
@@ -84,7 +86,7 @@ def build_spatial_encoder(map_input):
 
     features = layers.MaxPooling2D(2, padding='same', name='cnn_pool4')(features)
     for rate in (1, 2, 4, 8):
-        features = layers.Conv2D(96, 3, padding='same', dilation_rate=rate,
+        features = layers.Conv2D(settings['ATTENTION_CONTEXT_CHANNELS'], 3, padding='same', dilation_rate=rate,
             activation='relu', kernel_initializer='he_normal', name=f'cnn_context_d{rate}')(features)
 
     # Global and regional summaries give every candidate access to all cells,
@@ -92,10 +94,10 @@ def build_spatial_encoder(map_input):
     context = [features]
     for bins in (1, 2, 4):
         pooled = AdaptiveAveragePool2D(bins, name=f'cnn_context_pool{bins}')(features)
-        pooled = layers.Conv2D(16, 1, activation='relu', name=f'cnn_context_project{bins}')(pooled)
+        pooled = layers.Conv2D(settings['ATTENTION_POOL_CHANNELS'], 1, activation='relu', name=f'cnn_context_project{bins}')(pooled)
         context.append(ResizeLike(name=f'cnn_context_resize{bins}')([pooled, features]))
     features = layers.Concatenate(name='cnn_context_concat')(context)
-    features = layers.Conv2D(96, 1, activation='relu', name='cnn_context_fusion')(features)
+    features = layers.Conv2D(settings['ATTENTION_CONTEXT_CHANNELS'], 1, activation='relu', name='cnn_context_fusion')(features)
 
     for level in reversed(range(len(widths))):
         features = ResizeLike(name=f'cnn_decoder{level}_resize')([features, skips[level]])

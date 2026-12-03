@@ -25,6 +25,8 @@ def plot_prediction_results(walls, forbidden, rssi_map, report, output_dir=None,
     if not show:
         plt.switch_backend('Agg')
     net = report['network']
+    mesh_metric = net.get('mesh_link_metric', 'SNR')
+    mesh_prefix = 'sinr' if mesh_metric == 'SINR' else 'snr'
     aps, clients = report['ap_positions'], report['client_positions']
     destination = Path(output_dir) if output_dir is not None else None
     if destination is not None:
@@ -68,7 +70,8 @@ def plot_prediction_results(walls, forbidden, rssi_map, report, output_dir=None,
     from matplotlib.lines import Line2D
     summary = net['network_summary']
     from training_method.Load_balance import load_balance_score
-    balance = load_balance_score(net['allocation_results'], report.get('load_balance_client_cap', 2))
+    balance = load_balance_score(net['allocation_results'], report.get('load_balance_client_cap', 2),
+                                 report.get('load_balance_overload_strength'))
     demand = float(sum(report['client_demands']))
     total_throughput = float(summary['total_throughput_mbps'])
     aggregate_ratio = total_throughput / demand if demand > 0 else 1.0
@@ -87,7 +90,9 @@ def plot_prediction_results(walls, forbidden, rssi_map, report, output_dir=None,
         '',
     ]
     if 'sinr_margin' in report:
-        header.insert(3, f'SINR margin:              {report["sinr_margin"]:8.2%}')
+        header.insert(3, f'SINR margin (diagnostic): {report["sinr_margin"]:8.2%}')
+    if 'sinr_loss_sum' in report:
+        header.insert(3, f'Placement SINR loss sum:  {report["sinr_loss_sum"]:8.4f}')
     details = ['AP DETAILS']
     for ap, position in enumerate(aps):
         resource = net['ap_resources'][ap]
@@ -124,10 +129,10 @@ def plot_prediction_results(walls, forbidden, rssi_map, report, output_dir=None,
             details.append(f'  Required SINR {number(margin["required_sinr_db"])} dB | '
                            f'margin {number(margin["sinr_margin_db"])} dB | '
                            f'Q {number(margin["sinr_margin_score"])}')
-    details.extend(['', 'AP-AP SNR LINKS (both directions)'])
+    details.extend(['', f'AP-AP {mesh_metric} LINKS (both directions)'])
     for edge in net['mesh_edges']:
         details.append(f'AP{edge["ap_a"]} <-> AP{edge["ap_b"]}: '
-                       f'{edge["snr_a_to_b_db"]:.1f} / {edge["snr_b_to_a_db"]:.1f} dB')
+                       f'{edge[mesh_prefix+"_a_to_b_db"]:.1f} / {edge[mesh_prefix+"_b_to_a_db"]:.1f} dB')
     if not net['mesh_edges']:
         details.append('No qualified AP-AP links')
 
@@ -155,7 +160,7 @@ def plot_prediction_results(walls, forbidden, rssi_map, report, output_dir=None,
         colorbar = fig.colorbar(heat, ax=ax, orientation='horizontal', pad=0.06, shrink=0.85)
         colorbar.set_label('Serving mesh RSSI (dBm)', color='white')
         colorbar.ax.tick_params(colors='white')
-        ax.set_title('AP-AP SNR mesh / AP-client SINR | white lines = links', color='white')
+        ax.set_title(f'AP-AP {mesh_metric} mesh / AP-client SINR | white lines = links', color='white')
         for edge_index, edge in enumerate(net['mesh_edges']):
             x1, y1 = aps[edge['ap_a']]
             x2, y2 = aps[edge['ap_b']]
@@ -163,7 +168,7 @@ def plot_prediction_results(walls, forbidden, rssi_map, report, output_dir=None,
                      path_effects=line_effect, zorder=2)
             fraction = (0.3, 0.45, 0.65, 0.8)[edge_index % 4]
             ax.annotate(f'AP{edge["ap_a"]}-AP{edge["ap_b"]}: '
-                         f'{edge["snr_a_to_b_db"]:.1f}/{edge["snr_b_to_a_db"]:.1f} dB',
+                         f'{edge[mesh_prefix+"_a_to_b_db"]:.1f}/{edge[mesh_prefix+"_b_to_a_db"]:.1f} dB',
                          (x1 + fraction * (x2 - x1), y1 + fraction * (y2 - y1)),
                          xytext=(0, 8 if edge_index % 2 == 0 else -9), textcoords='offset points',
                          fontsize=7, color='white', ha='center', va='center', bbox=text_box, zorder=3)
@@ -262,9 +267,9 @@ def plot_prediction_results(walls, forbidden, rssi_map, report, output_dir=None,
     tables(client_rows, ['Client', 'AP', 'SINR (dB)', 'MCS', 'RU tones', 'Time share',
                          'Demand\n(Mbps)', 'Throughput\n(Mbps)', 'Satisfaction'],
            'Client SINR and OFDMA allocation', 'client_details')
-    mesh_rows = [[edge['ap_a'], edge['ap_b'], number(edge['snr_a_to_b_db']),
-                  number(edge['snr_b_to_a_db'])] for edge in net['mesh_edges']]
-    tables(mesh_rows, ['AP A', 'AP B', 'A to B SNR (dB)', 'B to A SNR (dB)'],
+    mesh_rows = [[edge['ap_a'], edge['ap_b'], number(edge[mesh_prefix+'_a_to_b_db']),
+                  number(edge[mesh_prefix+'_b_to_a_db'])] for edge in net['mesh_edges']]
+    tables(mesh_rows, ['AP A', 'AP B', f'A to B {mesh_metric} (dB)', f'B to A {mesh_metric} (dB)'],
            'All threshold-qualified mesh edges', 'mesh_links')
     if show:
         plt.show()
@@ -276,22 +281,26 @@ def plot_prediction_results(walls, forbidden, rssi_map, report, output_dir=None,
 
 def plot_validation_history(history, best_episode, save_path, show=False):
     """Final-deployment metrics on the same validation scenarios at every check."""
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4), constrained_layout=True)
+    has_loss = any(row.get('sinr_loss_sum') is not None for row in history)
+    fig, axes = plt.subplots(1, 3 if has_loss else 2, figsize=(17 if has_loss else 12, 4), constrained_layout=True)
     episodes = [row['episode'] for row in history]
     axes[0].plot(episodes, [row['score'] for row in history], marker='o', label='Validation objective')
     for key, label in (('coverage', 'Coverage'), ('mean_satisfaction', 'Throughput satisfaction'),
                        ('mesh_connectivity', 'Mesh connectivity'), ('demand_met_ratio', 'Clients meeting demand')):
-        axes[1].plot(episodes, [np.nan if row[key] is None else row[key] for row in history], label=label)
+        axes[1].plot(episodes, [np.nan if row[key] is None else row[key] for row in history], label=label, marker='o', markersize=3)
     if all('load_balance' in row for row in history):
-        axes[1].plot(episodes, [np.nan if row['load_balance'] is None else row['load_balance'] for row in history], label='Load balance')
-    if all('sinr_margin' in row for row in history):
+        axes[1].plot(episodes, [np.nan if row['load_balance'] is None else row['load_balance'] for row in history], label='Load balance', marker='o', markersize=3)
+    if not has_loss and all('sinr_margin' in row for row in history):
         axes[1].plot(episodes, [np.nan if row['sinr_margin'] is None else row['sinr_margin'] for row in history], label='SINR margin')
+    if has_loss:
+        axes[2].plot(episodes, [row.get('sinr_loss_sum', np.nan) for row in history], label='Cumulative SINR loss', marker='o', markersize=3)
+        axes[2].set_ylabel('Placement loss sum (lower is better)')
     for ax in axes:
         ax.axvline(best_episode, color='black', linestyle='--', alpha=.6, label=f'Best: EP {best_episode}')
         ax.set_xlabel('Completed training episodes')
         ax.grid(alpha=.25)
         ax.legend(fontsize=8)
-    axes[0].set_ylabel('Weighted final objective')
+    axes[0].set_ylabel('Validation objective')
     axes[1].set_ylabel('Ratio')
     axes[1].set_ylim(0, 1.05)
     fig.savefig(save_path, dpi=160)
@@ -310,10 +319,12 @@ def plot_training_history(history, save_path=None, show=True):
     counts = np.bincount(groups)
     metrics = [('actor_loss', 'Actor loss'), ('critic_loss', 'Critic loss'),
                ('rewards', 'Reward'), ('coverage', 'Coverage'),
-               ('mean_satisfaction', 'OFDMA satisfaction'), ('connectivity', 'Mesh join reward (0/1)')]
+               ('mean_satisfaction', 'OFDMA satisfaction'), ('connectivity', 'Mesh join indicator (0/1)')]
     if 'load_balance' in history:
         metrics.append(('load_balance', 'Load balance'))
-    if 'sinr_margin' in history:
+    if 'sinr_loss' in history:
+        metrics.append(('sinr_loss', 'Placement SINR loss'))
+    elif 'sinr_margin' in history:
         metrics.append(('sinr_margin', 'SINR margin'))
     rows = int(np.ceil(len(metrics) / 2))
     fig, axes = plt.subplots(rows, 2, figsize=(13, 3.65 * rows), sharex=True)
@@ -360,7 +371,7 @@ def plot_batch_prediction_analysis(trials, summary, output_dir, show=False, mode
     colors = {'gnn_cnn': '#2563EB', 'random': '#EA580C'}
     methods = tuple(METHOD_LABELS)
     primary = tuple(metric for metric in ANALYSIS_METRICS
-                    if metric[0] in ('coverage', 'mean_satisfaction', 'mesh_connectivity', 'load_balance', 'sinr_margin'))
+                    if metric[0] in ('coverage', 'mean_satisfaction', 'mesh_connectivity', 'load_balance', 'sinr_loss_sum'))
     saved = []
 
     def finish(fig, name):
@@ -374,7 +385,7 @@ def plot_batch_prediction_analysis(trials, summary, output_dir, show=False, mode
         plt.close(fig)
 
     def values(method, key):
-        return np.asarray([trial[method]['metrics'][key] for trial in trials], dtype=float)
+        return np.asarray([trial[method]['metrics'].get(key) for trial in trials], dtype=float)
 
     def decorate(ax, label, percentage=False):
         ax.set_ylabel(fill(label, 38))
@@ -394,19 +405,19 @@ def plot_batch_prediction_analysis(trials, summary, output_dir, show=False, mode
 
     # Objective components, one point per completed deployment.
     fig, axes = plt.subplots(len(primary), 1, figsize=(12, 3 * len(primary) + 1), sharex=True)
-    for ax, (key, label, _) in zip(axes, primary):
+    for ax, (key, label, percentage) in zip(axes, primary):
         for method in methods:
             ax.plot([trial['trial'] for trial in trials], values(method, key),
                     color=colors[method], label=METHOD_LABELS[method], alpha=0.85,
                     marker='o', markersize=2.5, linewidth=1)
-        decorate(ax, label, True)
+        decorate(ax, label, percentage)
     axes[0].legend(loc='best')
     axes[-1].set_xlabel('Paired trial (same map and clients for both methods)')
     fig.suptitle(f'Final deployment metrics | {len(trials)} paired trials')
     finish(fig, 'per_trial_metrics')
 
     fig, axes = plt.subplots(2, len(primary), figsize=(5 * len(primary), 8))
-    for column, (key, label, _) in enumerate(primary):
+    for column, (key, label, percentage) in enumerate(primary):
         data = [values(method, key) for method in methods]
         finite = [array[np.isfinite(array)] for array in data]
         if any(len(array) for array in finite):
@@ -414,11 +425,12 @@ def plot_batch_prediction_analysis(trials, summary, output_dir, show=False, mode
                                            patch_artist=True, showmeans=True)
             for box, method in zip(boxes['boxes'], methods):
                 box.set(facecolor=colors[method], alpha=0.45)
-        decorate(axes[0, column], label, True)
+        decorate(axes[0, column], label, percentage)
         for method, array in zip(methods, data):
             ecdf(axes[1, column], array, method)
         axes[1, column].set(xlabel=fill(label, 32), ylabel='Empirical cumulative probability', ylim=(0, 1.02))
-        axes[1, column].xaxis.set_major_formatter(PercentFormatter(1))
+        if percentage:
+            axes[1, column].xaxis.set_major_formatter(PercentFormatter(1))
         axes[1, column].grid(True, alpha=0.22)
     if axes[1, 0].lines:
         axes[1, 0].legend()
@@ -445,25 +457,28 @@ def plot_batch_prediction_analysis(trials, summary, output_dir, show=False, mode
     finish(fig, 'summary_metrics')
 
     fig, axes = plt.subplots(1, len(primary), figsize=(5 * len(primary), 4.5))
-    for ax, (key, label, _) in zip(axes, primary):
-        delta = (values('gnn_cnn', key) - values('random', key)) * 100
+    for ax, (key, label, percentage) in zip(axes, primary):
+        factor = 100 if percentage else 1
+        unit = 'pp' if percentage else 'loss units'
+        delta = (values('gnn_cnn', key) - values('random', key)) * factor
         delta = delta[np.isfinite(delta)]
         if len(delta):
             ax.hist(delta, bins=min(15, max(1, int(np.sqrt(len(delta))))),
                     color=colors['gnn_cnn'], alpha=0.75, edgecolor='white')
             stats = summary['paired_difference_gnn_minus_random'][key]
-            ax.axvline(stats['mean'] * 100, color=colors['gnn_cnn'], linestyle='--', label='Mean difference')
+            ax.axvline(stats['mean'] * factor, color=colors['gnn_cnn'], linestyle='--', label='Mean difference')
             interval = stats['mean_ci95']
-            note = (f'Mean: {stats["mean"] * 100:+.2f} pp\n'
+            note = (f'Mean: {stats["mean"] * factor:+.2f} {unit}\n'
                     f'Win: {stats["win_rate"]:.1%} | Tie: {stats["tie_rate"]:.1%}')
             if interval is not None:
-                note += f'\n95% CI: [{interval[0] * 100:+.2f}, {interval[1] * 100:+.2f}] pp'
+                note += f'\n95% CI: [{interval[0] * factor:+.2f}, {interval[1] * factor:+.2f}] {unit}'
             ax.text(0.03, 0.96, note, transform=ax.transAxes, va='top', fontsize=9,
                     bbox=dict(facecolor='white', alpha=0.85, edgecolor='#D1D5DB'))
         ax.axvline(0, color='#111827', linewidth=1)
-        ax.set(title=fill(label, 32), xlabel=fill(METHOD_LABELS['gnn_cnn'] + ' minus Random AP (percentage points)', 48), ylabel='Trials')
+        direction = 'negative is better' if key == 'sinr_loss_sum' else 'positive is better'
+        ax.set(title=fill(label, 32), xlabel=fill(METHOD_LABELS['gnn_cnn'] + f' minus Random AP ({unit}; {direction})', 48), ylabel='Trials')
         ax.grid(True, alpha=0.22)
-    fig.suptitle('Paired differences | positive favors ' + METHOD_LABELS['gnn_cnn'])
+    fig.suptitle('Paired differences | higher benefit / lower SINR loss favors ' + METHOD_LABELS['gnn_cnn'])
     finish(fig, 'paired_differences')
 
     fig, axes = plt.subplots(1, 3, figsize=(15, 4.5))

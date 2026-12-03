@@ -7,6 +7,8 @@ from uuid import uuid4
 import config
 from networks.catalog import model_spec, snapshot_spec
 from training_method.State_schema import state_spec
+from networks.settings import snapshot_network_settings, validate_model_widths
+from training_method.Mesh_constraint import requires_mesh
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -18,6 +20,8 @@ def project_path(path):
 
 def create_run(model_dir, prefix, model_filename, settings, radio_settings):
     """Reserve a fresh directory atomically; never reuse another run's files."""
+    widths = snapshot_network_settings({'training': settings})
+    validate_model_widths(settings.get('MODEL_MODULE', config.MODEL_MODULE), widths)
     root = project_path(model_dir)
     root.mkdir(parents=True, exist_ok=True)
     if Path(model_filename).name != model_filename or not model_filename.endswith('.keras'):
@@ -32,8 +36,9 @@ def create_run(model_dir, prefix, model_filename, settings, radio_settings):
             break
         except FileExistsError:
             continue
-    metadata = {'schema_version': 3, 'environment_version': settings['ENVIRONMENT_VERSION'],
+    metadata = {'schema_version': 4, 'environment_version': settings['ENVIRONMENT_VERSION'],
                 'state_features': state_spec(settings),
+                'network_settings': widths, 'network_variant': settings.get('NETWORK_VARIANT', 'default'),
                 'model_architecture': settings['MODEL_ARCHITECTURE'], 'run_id': run_dir.name,
                 'model_module': settings.get('MODEL_MODULE', config.MODEL_MODULE),
                 'created_at': created.isoformat(), 'timezone': 'Asia/Taipei',
@@ -87,16 +92,29 @@ def model_snapshot(model_path):
 
 def validate_model_snapshot(snapshot, require_selected=True):
     """Reject weights from a different physical environment or architecture."""
-    if snapshot is None or snapshot.get('environment_version') != config.ENVIRONMENT_VERSION:
-        raise ValueError('Model environment is incompatible with AP-AP SNR / AP-client SINR; '
+    version = snapshot.get('environment_version') if snapshot else None
+    legacy = 'ap_mesh_snr_access_sinr_ofdma_v2'
+    if snapshot is None or (version != config.ENVIRONMENT_VERSION and (require_selected or version != legacy)):
+        raise ValueError('Model environment is incompatible with the current weighted SINR environment; '
                          'retrain in the new environment. Existing model files are retained.')
+    if require_selected:
+        import config_radio as radio
+        saved_radio = snapshot.get('radio', {})
+        if (saved_radio.get('ACCESS_INTERFERENCE_WEIGHT', 1.) != radio.ACCESS_INTERFERENCE_WEIGHT
+                or saved_radio.get('MESH_INTERFERENCE_WEIGHT', 0.) != radio.MESH_INTERFERENCE_WEIGHT):
+            raise ValueError('Model interference weights differ from current configuration; explicitly select a saved model or retrain.')
     spec = snapshot_spec(snapshot)
+    validate_model_widths(spec['module'], snapshot_network_settings(snapshot))
     state = state_spec(snapshot=snapshot)
+    if require_selected and requires_mesh(snapshot.get('training')) != requires_mesh(config.snapshot()):
+        raise ValueError('Model Mesh placement constraint differs from current REQUIRE_MESH_CONNECTIVITY; '
+                         'retrain, or explicitly select a historical model to replay its saved rules.')
     if require_selected and state['version'] != state_spec()['version']:
         raise ValueError('Model state feature version is incompatible with current STATE_FEATURE_VERSION; '
                          'select a matching version or retrain. Existing model files are retained.')
     selected = model_spec(config.MODEL_MODULE)
-    if require_selected and spec['module'] != selected['module']:
+    if require_selected and (spec['module'] != selected['module']
+                             or spec['architecture'] != selected['architecture']):
         found = spec['architecture']
         raise ValueError(f'Model architecture {found} is incompatible with {selected["architecture"]}; '
                          'retrain using GNN_CNN_DRL_train.py. Existing model files are retained.')
@@ -122,4 +140,5 @@ def latest_model(model_dir):
         return max(candidates)[2]
     raise FileNotFoundError(f'No completed {config.MODEL_ARCHITECTURE} model for '
                             f'{config.ENVIRONMENT_VERSION} / {state_spec()["version"]} in {root}; '
-                            'retrain using GNN_CNN_DRL_train.py in the SINR environment')
+                            'retrain using GNN_CNN_DRL_train.py in the SINR environment '
+                            f'(REQUIRE_MESH_CONNECTIVITY={config.REQUIRE_MESH_CONNECTIVITY})')

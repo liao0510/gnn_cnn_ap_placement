@@ -45,6 +45,7 @@ def ap_interference_harm(network, ap_count, cfg):
                 powers[link['ap']] = 10. ** (rssi / 10.)
         indices = np.arange(ap_count)
         other = indices != serving
+        powers *= cfg.access_interference_weight
         total = noise + powers[other].sum()
         for ap in indices[other]:
             without = noise + powers[other & (indices != ap)].sum()

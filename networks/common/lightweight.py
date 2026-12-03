@@ -4,6 +4,7 @@ from tensorflow.keras import layers
 from networks.common.layers import MaskedMean, NeighborAggregation
 from networks.common.spatial_cnn import ResizeLike, BroadcastGraph
 from networks.common.ap_geometry import with_ap_geometry
+from networks.settings import resolve_network_settings
 
 
 def state_inputs(cnn_channels, node_features):
@@ -47,30 +48,34 @@ class NodeRaster(layers.Layer):
         return (shapes[3][0], shapes[3][1], shapes[3][2], shapes[0][-1] * 2)
 
 
-def light_spatial_encoder(raster):
+def light_spatial_encoder(raster, network_settings=None):
     """Narrow full-resolution path, cheap coarse context, exact raw skip."""
-    local = layers.Conv2D(12, 3, padding='same', activation='relu', name='lite_local')(raster)
+    local_width, coarse_width, context_width, global_width, restore_width, output_width = resolve_network_settings(network_settings)['CNN_LITE_CHANNELS']
+    local = layers.Conv2D(local_width, 3, padding='same', activation='relu', name='lite_local')(raster)
     coarse = layers.AveragePooling2D(4, padding='same', name='lite_pool4')(local)
-    coarse = layers.SeparableConv2D(24, 3, padding='same', activation='relu', name='lite_coarse')(coarse)
+    coarse = layers.SeparableConv2D(coarse_width, 3, padding='same', activation='relu', name='lite_coarse')(coarse)
     coarse = layers.AveragePooling2D(2, padding='same', name='lite_pool8')(coarse)
     for rate in (1, 2, 4):
-        coarse = layers.SeparableConv2D(32, 3, padding='same', dilation_rate=rate,
+        coarse = layers.SeparableConv2D(context_width, 3, padding='same', dilation_rate=rate,
                                       activation='relu', name='lite_context_d'+str(rate))(coarse)
     pooled = layers.GlobalAveragePooling2D(name='lite_global_pool')(coarse)
-    pooled = layers.Dense(8, activation='relu', name='lite_global_project')(pooled)
+    pooled = layers.Dense(global_width, activation='relu', name='lite_global_project')(pooled)
     global_map = BroadcastGraph(name='lite_global_map')([local, pooled])
-    coarse = layers.Conv2D(12, 1, activation='relu', name='lite_coarse_project')(coarse)
+    coarse = layers.Conv2D(restore_width, 1, activation='relu', name='lite_coarse_project')(coarse)
     coarse = ResizeLike(name='lite_restore_grid')([coarse, raster])
     fused = layers.Concatenate(name='lite_exact_skip')([local, coarse, global_map, raster])
-    return layers.Conv2D(16, 1, activation='relu', name='lite_features')(fused)
+    return layers.Conv2D(output_width, 1, activation='relu', name='lite_features')(fused)
 
 
-def small_graph_encoder(nodes, adjacency, mask):
-    g = layers.Dense(32, activation='relu', name='lite_node_embed')(with_ap_geometry(nodes, mask))
+def small_graph_encoder(nodes, adjacency, mask, network_settings=None):
+    settings = resolve_network_settings(network_settings)
+    widths = settings['GNN_LITE_CHANNELS']
+    g = layers.Dense(widths[0], activation='relu', name='lite_node_embed')(
+        with_ap_geometry(nodes, mask, settings['GNN_PAIR_CHANNELS']))
     g = MaskNodes(name='lite_node_mask0')([g, mask])
     for step in (1, 2):
         g = NeighborAggregation(name='lite_message'+str(step))([adjacency, g])
-        g = layers.Dense(32, activation='relu', name='lite_graph_dense'+str(step))(g)
+        g = layers.Dense(widths[step], activation='relu', name='lite_graph_dense'+str(step))(g)
         g = MaskNodes(name='lite_node_mask'+str(step))([g, mask])
     graph = MaskedMean(name='lite_graph_pool')([g, mask])
     return g, graph

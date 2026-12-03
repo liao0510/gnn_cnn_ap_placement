@@ -50,6 +50,9 @@ class FixedLayoutTests(unittest.TestCase):
                                               [np.full((1, 8), value) for value in [-60., -70., -65.]],
                                               radio.channel_config(), mac_efficiency=radio.MAC_EFFICIENCY)
             self.assertEqual(report['network'], demo.json_safe(expected))
+            self.assertEqual(report['load_balance'], history[-1]['reward_parts']['load_balance_score'])
+            self.assertEqual(report['load_balance_client_cap'], config.LOAD_BALANCE_CLIENT_CAP)
+            self.assertEqual(report['load_balance_overload_strength'], config.LOAD_BALANCE_OVERLOAD_STRENGTH)
             self.assertEqual(json.loads((root / 'output/test_results.json').read_text())['network'], report['network'])
             self.assertTrue((root / 'output/test_maps.npz').is_file())
             plot.assert_called_once()

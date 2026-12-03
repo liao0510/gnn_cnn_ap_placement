@@ -10,6 +10,18 @@ import math
 from method.Cal_link_capacity import RU_LAYOUTS, calculate_link_capacity
 
 
+def equal_ru_resource(active_count, bandwidth_mhz):
+    """The scheduler's exact homogeneous RU/time rule, also used by features."""
+    if type(active_count) is not int or active_count < 0:
+        raise ValueError('active_count must be a nonnegative integer')
+    layouts = RU_LAYOUTS[bandwidth_mhz]
+    tones = max((ru for ru, slots in layouts.items() if slots >= active_count),
+                default=26) if active_count else 0
+    slots = layouts[tones] if active_count else 0
+    concurrent = min(active_count, slots)
+    return tones, slots, concurrent, concurrent / active_count if active_count else 0.
+
+
 def txop_allocation(resource, txop_index):
     """Return disjoint RU slots for a particular equal-duration TXOP."""
     if not isinstance(txop_index, int) or txop_index < 0:
@@ -56,12 +68,7 @@ def allocate_throughput(client_demands, connected_AP, client_sinrs, ap_count, cf
     for ap in range(ap_count):
         active = [r['client'] for r in results if r['ap'] == ap and r['demand_mbps'] > 0
                   and r['access_capacity_mbps'] > 0]
-        layouts = RU_LAYOUTS[cfg.bandwidth_mhz]
-        tones = max((ru for ru, slots in layouts.items() if slots >= len(active)),
-                    default=26) if active else 0
-        slots = layouts[tones] if active else 0
-        concurrent = min(len(active), slots)
-        duty = concurrent / len(active) if active else 0.0
+        tones, slots, concurrent, duty = equal_ru_resource(len(active), cfg.bandwidth_mhz)
         # Advance the example's start offset by concurrent slots each TXOP.
         representative = [{'client': client, 'ru_index': index, 'ru_tones': tones}
                           for index, client in enumerate(active[:concurrent])]

@@ -34,10 +34,12 @@ class ExactNodeSample(layers.Layer):
 
 @tf.keras.utils.register_keras_serializable(package='APPlacement')
 class NodeRelations(layers.Layer):
-    def __init__(self, slots=0, client_neighbors=3, core_width=CORE_NODE_FEATURES, ap_geometry=False, **kwargs):
+    def __init__(self, slots=0, client_neighbors=3, core_width=CORE_NODE_FEATURES, ap_geometry=False,
+                 relation_features=RELATION_FEATURES, **kwargs):
         super().__init__(**kwargs)
         self.slots, self.client_neighbors = int(slots), int(client_neighbors)
         self.core_width, self.ap_geometry = int(core_width), bool(ap_geometry)
+        self.relation_features = int(relation_features)
 
     def call(self, inputs):
         core, packed, adjacency, mask = inputs
@@ -45,9 +47,9 @@ class NodeRelations(layers.Layer):
         if self.slots:
             tf.debugging.assert_less_equal(count, self.slots, message='Node count exceeds saved relation slots')
             physical = tf.reshape(packed[..., self.core_width:],
-                                  [batch,count,self.slots,RELATION_FEATURES])[:, :, :count]
+                                  [batch,count,self.slots,self.relation_features])[:, :, :count]
         else:
-            physical = tf.zeros([batch,count,count,RELATION_FEATURES], core.dtype)
+            physical = tf.zeros([batch,count,count,self.relation_features], core.dtype)
         xy = core[..., 33:35] if self.ap_geometry else core[..., 2:4]
         relative = xy[:, None, :, :] - xy[:, :, None, :]
         distance2 = tf.reduce_sum(tf.square(relative), axis=-1)
@@ -75,7 +77,8 @@ class NodeRelations(layers.Layer):
 
     def get_config(self):
         return dict(super().get_config(),slots=self.slots,client_neighbors=self.client_neighbors,
-                    core_width=self.core_width,ap_geometry=self.ap_geometry)
+                    core_width=self.core_width,ap_geometry=self.ap_geometry,
+                    relation_features=self.relation_features)
 
 
 @tf.keras.utils.register_keras_serializable(package='APPlacement')

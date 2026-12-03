@@ -69,6 +69,18 @@ class Cal_db_gpu:
         return cp.sum(self.walls[iy, ix] * dt, axis=0) * dist
 
     def calculate_signal_map(self, ap_pos):
+        return self._calculate_signal_map(ap_pos, reverse=False)
+
+    def calculate_reverse_signal_map(self, ap_pos):
+        """RSSI from each candidate cell TO this AP, using the identical channel.
+
+        Used only for the bidirectional AP placement mask. Computing the reverse
+        direction avoids assuming floating-point ray integration is reciprocal
+        exactly at the Mesh threshold. No channel or access calculation changes.
+        """
+        return self._calculate_signal_map(ap_pos, reverse=True)
+
+    def _calculate_signal_map(self, ap_pos, reverse=False):
         h,w = self.walls.shape
         ax,ay = ap_pos
         result = cp.empty((h,w), dtype=cp.float32)
@@ -80,7 +92,10 @@ class Cal_db_gpu:
             dist=cp.sqrt((gx-ax)**2+(gy-ay)**2)
             meters=cp.maximum(dist*self.grid_size,0.5)
             fspl=32.44+20*cp.log10(frequency_mhz)+20*cp.log10(meters/1000.)
-            attenuation=self._path_attenuation(ax,ay,gx,gy,dist)
+            if reverse:
+                attenuation=self._path_attenuation(gx,gy,cp.full_like(gx,ax),cp.full_like(gy,ay),dist)
+            else:
+                attenuation=self._path_attenuation(ax,ay,gx,gy,dist)
             # Preserve physical powers for access interference: lifting a weak
             # signal to -100 dBm would invent interference. Display / neural
             # normalization clamps independently; the mesh keeps its old range.

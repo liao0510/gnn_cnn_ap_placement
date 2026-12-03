@@ -1,16 +1,19 @@
-"""Coverage/satisfaction/load gains and the existing new-AP mesh join bonus."""
+"""Coverage/satisfaction/load gains and SINR loss; Mesh joins stay diagnostic."""
 import numpy as np
 import config
 import config_radio as radio
 from method.Cal_SNR import as_numpy
 from training_method.Load_balance import load_balance_score, validate_client_cap
 from training_method.Sinr_margin import sinr_margin_score, margin_parameters
+from training_method.Sinr_loss import placement_sinr_loss, loss_parameters
+from training_method.Mesh_constraint import connectivity_reward_weight
 
 
 def new_ap_connected_to_mesh(mesh_adjacency, previous_in_mesh):
     """Whether the AP starts a mesh or links to the mesh BEFORE placement.
 
-    The first AP is a valid one-node mesh and earns the full connection bonus.
+    The first AP is a valid one-node mesh. New hard-Mesh runs use this only as
+    a diagnostic; historical soft-Mesh snapshots retain their original bonus.
     Later APs must link to the previous serving mesh. Linking only to an isolated
     group earns none, even if that group becomes the new largest component.
     """
@@ -29,6 +32,7 @@ def calculate_reward(coverage, prev_coverage, allocation_results, new_ap_connect
     if not isinstance(new_ap_connected, (bool, np.bool_)):
         raise ValueError('new_ap_connected must be a boolean, not a mesh connectivity ratio')
     settings = config.reward_settings(reward_settings)
+    _, loss_weight = loss_parameters(settings)
     if settings['COVERAGE_GAIN_SCALE'] <= 0 or settings['THROUGHPUT_GAIN_SCALE'] <= 0:
         raise ValueError('Reward gain scales must be positive')
     coverage_gain = float(coverage - prev_coverage)
@@ -47,7 +51,7 @@ def calculate_reward(coverage, prev_coverage, allocation_results, new_ap_connect
     def balance_for(rows):
         if not weight and any('ap' not in row or 'demand_mbps' not in row for row in rows):
             return 0.0
-        return load_balance_score(rows, cap)
+        return load_balance_score(rows, cap, settings['LOAD_BALANCE_OVERLOAD_STRENGTH'])
     balance = balance_for(allocation_results)
     previous_balance = balance_for(prev_allocation_results)
     balance_gain = balance - previous_balance
@@ -62,15 +66,27 @@ def calculate_reward(coverage, prev_coverage, allocation_results, new_ap_connect
         return sinr_margin_score(rows, channel_cfg, mac_efficiency, settings)
     margin = margin_for(allocation_results)
     margin_gain = margin - margin_for(prev_allocation_results)
+    required_loss = ('ap', 'demand_mbps', 'sinr_db')
+    complete_loss = all(all(key in row for key in required_loss)
+                        for rows in (allocation_results, prev_allocation_results) for row in rows)
+    loss = (placement_sinr_loss(prev_allocation_results, allocation_results, settings)
+            if loss_weight or complete_loss else
+            dict(sinr_loss=0.0, protected_clients=0, disconnected_clients=0, clients=[]))
     reward = (settings['COVERAGE_REWARD_WEIGHT'] * cov
               + settings['THROUGHPUT_REWARD_WEIGHT'] * thr
-              + settings['CONNECTIVITY_REWARD_WEIGHT'] * conn
-              + weight * balance_gain + margin_weight * margin_gain)
+              + connectivity_reward_weight(settings) * conn
+              + weight * balance_gain + margin_weight * margin_gain
+              - loss_weight * loss['sinr_loss'])
     return float(reward), {'coverage': cov, 'coverage_gain': coverage_gain,
                            'throughput': thr, 'throughput_gain': throughput_gain,
                            'connectivity': conn, 'load_balance': balance_gain,
                            'load_balance_score': balance, 'sinr_margin': margin_gain,
-                           'sinr_margin_score': margin}
+                           'sinr_margin_score': margin,
+                           'sinr_loss': loss['sinr_loss'],
+                           'sinr_loss_reward': -loss_weight * loss['sinr_loss'],
+                           'sinr_loss_protected_clients': loss['protected_clients'],
+                           'sinr_loss_disconnected_clients': loss['disconnected_clients'],
+                           'sinr_loss_details': loss['clients']}
 
 
 def mesh_rssi_map(rssi_maps, in_mesh, shape=None):

@@ -8,6 +8,7 @@ import config_radio as radio
 from method.Cal_average_gpu import Cal_db_gpu
 from method.Cal_SNR import as_numpy
 from method.Graph_visualize import plot_prediction_results
+from training_method.Load_balance import load_balance_score
 from training_method.Network_environment import run_network_environment
 from training_method.Network_reward import (mesh_rssi_map, coverage_score,
                                             calculate_reward, new_ap_connected_to_mesh)
@@ -127,10 +128,11 @@ def main(map_path=None, output_dir=None, show=SHOW_PLOTS, *, ap_positions=None,
     coverage = coverage_score(total_rssi, threshold, walls == 0)
     initial_coverage = coverage
     print(f'Map: {map_label}')
-    print(f'Fixed layout: {len(target_aps)} APs, {len(clients)} clients | AP-AP SNR / AP-client SINR')
+    print(f'Fixed layout: {len(target_aps)} APs, {len(clients)} clients | AP-AP {cfg.mesh_link_metric} / AP-client SINR')
     print(f'Radio: {radio_settings["ACCESS_FREQUENCY_GHZ"] * 1000:g} MHz, '
           f'{cfg.bandwidth_mhz} MHz BW, {cfg.noise_figure_db:g} dB NF; '
-          f'Mesh SNR >= {cfg.mesh_snr_threshold_db:g}, access SINR >= {cfg.client_sinr_threshold_db:g} dB')
+          f'Mesh {cfg.mesh_link_metric} >= {cfg.mesh_snr_threshold_db:g}, access SINR >= {cfg.client_sinr_threshold_db:g} dB; '
+          f'weights Mesh={cfg.mesh_interference_weight:g}, Access={cfg.access_interference_weight:g}')
     for step, position in enumerate(target_aps):
         previous_coverage, previous_allocations, previous_members = coverage, net['allocation_results'], net['in_mesh']
         aps.append(position)
@@ -152,10 +154,11 @@ def main(map_path=None, output_dir=None, show=SHOW_PLOTS, *, ap_positions=None,
         print(f'AP{step} pos={position} | coverage={coverage:.2%}, '
               f'satisfaction={net["network_summary"]["mean_satisfaction"]:.2%}, '
               f'mesh={net["mesh_connectivity"]:.2%}, reward={reward:.6f}')
-    print('\nAP-AP mesh edges (bidirectional SNR):')
+    print(f'\nAP-AP mesh edges (bidirectional {cfg.mesh_link_metric}):')
+    mesh_prefix = 'sinr' if cfg.mesh_link_metric == 'SINR' else 'snr'
     for edge in net['mesh_edges']:
         print(f'AP{edge["ap_a"]} <-> AP{edge["ap_b"]}: '
-              f'{edge["snr_a_to_b_db"]:.6f} / {edge["snr_b_to_a_db"]:.6f} dB')
+              f'{edge[mesh_prefix+"_a_to_b_db"]:.6f} / {edge[mesh_prefix+"_b_to_a_db"]:.6f} dB')
     print('\nFinal client results:')
     for row in net['allocation_results']:
         label = f'AP{row["ap"]}' if row['ap'] >= 0 else 'Unassociated'
@@ -172,6 +175,10 @@ def main(map_path=None, output_dir=None, show=SHOW_PLOTS, *, ap_positions=None,
         comparison_project=str(project_path) if project_path is not None else None,
         ap_positions=aps, client_positions=clients, client_demands=demands,
         initial_coverage=initial_coverage, coverage=coverage, coverage_threshold_dbm=threshold,
+        load_balance=load_balance_score(net['allocation_results'], settings['LOAD_BALANCE_CLIENT_CAP'],
+                                        settings.get('LOAD_BALANCE_OVERLOAD_STRENGTH')),
+        load_balance_client_cap=settings['LOAD_BALANCE_CLIENT_CAP'],
+        load_balance_overload_strength=settings.get('LOAD_BALANCE_OVERLOAD_STRENGTH'),
         radio_config=radio_settings, history=history, network=net))
     output_dir = Path(TEST_OUTPUT_DIR if output_dir is None else output_dir)
     output_dir = output_dir if output_dir.is_absolute() else root / output_dir

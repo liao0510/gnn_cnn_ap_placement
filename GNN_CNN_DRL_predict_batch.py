@@ -27,6 +27,7 @@ import config_radio as radio
 from method.Cal_average_gpu import Cal_db_gpu
 from method.Graph_visualize import plot_batch_prediction_analysis
 from training_method.Deployment import json_safe, read_floorplan, evaluate_deployment
+from training_method.Mesh_constraint import requires_mesh
 from training_method.Experiment import latest_model, model_snapshot, project_path, validate_model_snapshot
 from networks.factory import build_network
 from networks.catalog import snapshot_spec
@@ -96,21 +97,28 @@ def run_batch_predictions():
         'created_at': created.isoformat(), 'timezone': 'Asia/Taipei',
         'num_predictions': NUM_PREDICTIONS, 'random_map_each_run': RANDOM_MAP_EACH_RUN,
         'map_candidates': [str(path) for path in paths], 'model_path': str(model_path),
-        'training_run_id': saved['run_id'], 'environment_version': config.ENVIRONMENT_VERSION,
+        'training_run_id': saved['run_id'], 'environment_version': saved['environment_version'],
         'model_architecture': saved['model_architecture'],
+        'network_settings': model.network_settings,
+        'network_variant': saved.get('network_variant', 'default'),
         'state_features': state_spec(snapshot=saved),
         'model_module': selected_model['module'], 'model_label': selected_model['label'],
         'ap_count': AP_COUNT, 'client_count': CLIENT_COUNT, 'client_demands_mbps': demands,
         'seed_entropy': seed_sequence.entropy, 'bootstrap_samples': BOOTSTRAP_SAMPLES,
         'radio': radio_settings, 'training_snapshot': training_settings,
-        'assumptions': {'mesh_link_metric': 'SNR', 'access_link_metric': 'SINR',
+        'assumptions': {'mesh_link_metric': cfg.mesh_link_metric, 'access_link_metric': 'SINR',
+                        'mesh_interference_weight': cfg.mesh_interference_weight,
+                        'access_interference_weight': cfg.access_interference_weight,
+                        'require_mesh_connectivity': requires_mesh(training_settings),
                         'access_interference_model': radio_settings['ACCESS_INTERFERENCE_MODEL'],
                         'all_deployed_aps_always_transmit': True,
                         'interferers_include_nonserving_mesh_aps': True,
                         'sinr_independent_of_ru_position': True,
                         'constant_power_spectral_density': True},
         'methods': {'gnn_cnn': selected_model['label'] + ': sequential masked argmax, same as single predict',
-                    'random': 'uniform legal AP placement without replacement; no mesh constraint'},
+                    'random': ('uniform legal AP placement without replacement; same saved Mesh constraint'
+                               if requires_mesh(training_settings) else
+                               'uniform legal AP placement without replacement; no mesh constraint')},
         'paired_design': 'identical map, clients, demands, AP budget, radio and OFDMA per trial',
         'metric_definitions': {
             'coverage': 'covered non-wall cells / all non-wall cells, serving mesh only',
@@ -120,8 +128,11 @@ def run_batch_predictions():
             'mesh_connected': '1 if all APs belong to a single component, else 0',
             'client_throughput_p05_mbps': '5th percentile within each trial, including unassociated zeros',
             'satisfaction_fairness': 'Jain index of achievement ratios for positive-demand clients; all-zero=0',
-            'load_balance': 'sum min(positive-demand associated clients per AP, saved client cap) / all positive-demand clients; none=None',
+            'load_balance': ('positive-demand association ratio * max(0, 1 - 0.2 * saved strength * total clients exceeding saved AP cap); no positive demand=None'
+                if training_settings.get('LOAD_BALANCE_OVERLOAD_STRENGTH') is not None else
+                'sum min(positive-demand associated clients per AP, saved client cap) / all positive-demand clients; none=None'),
             'sinr_margin': 'mean demand-aware SINR headroom score over all positive-demand clients; unserved/infeasible=0; exact demand threshold=0.8 by default; saved B/G/scoring settings',
+            'sinr_loss_sum': 'sum of placement losses H_t; each H_t averages clipped actual serving-SINR declines / saved SINR_LOSS_SCALE_DB over all positive-demand clients; only previously associated clients contribute; disconnect=1; lower is better',
             'client_ecdf': 'descriptive pooled client values; confidence intervals resample trials instead',
         },
         'references': ['https://www.cs.wustl.edu/~jain/papers/ftp/fairness.pdf',
@@ -165,7 +176,7 @@ def run_batch_predictions():
                 print(f'{label:<6}: coverage = {metrics["coverage"]:.0%}, '
                       f'satisfaction = {satisfaction_text}, mesh = {metrics["mesh_connectivity"]:.1%}, '
                       f'load = {metrics["load_balance"] or 0.0:.1%}, '
-                      f'margin = {metrics["sinr_margin"] or 0.0:.1%}')
+                      f'SINR_loss_sum = {metrics["sinr_loss_sum"] or 0.0:.4f}')
     summary = summarize_trials(trials, BOOTSTRAP_SAMPLES, analysis_entropy)
     with (output / 'summary.json').open('w', encoding='utf-8') as stream:
         json.dump(summary, stream, ensure_ascii=False, indent=2, allow_nan=False)
