@@ -1,6 +1,12 @@
 # gnn_cnn_ap_placement
 
-AP placement with PPO, AP–AP SNR Mesh links, AP–client SINR and OFDMA RU allocation.
+AP placement with PPO, independently weighted AP–AP/AP–client SINR and OFDMA RU allocation.
+
+Set `ACCESS_INTERFERENCE_WEIGHT` and `MESH_INTERFERENCE_WEIGHT` in `config_radio.py`
+(both default to 0.1667; range [0,1], zero means SNR). Mesh placement checks whole-graph
+connectivity after candidate interference. The training script uses 4 dB thresholds;
+13 dB with Mesh weight 0.1667 cannot support a connected >=3-AP graph.
+See [SINR_MODEL.md](SINR_MODEL.md) for equations and historical replay compatibility.
 
 Select the training architecture in `config.py`:
 
@@ -18,10 +24,10 @@ is encoded together with both nodes before pooling; no trial placement is used.
 The packed state has 36 + 10 * MAX_NODES fields (676 with MAX_NODES=64).
 Set `STATE_FEATURE_VERSION='sinr_margin_v4'` to rerun the original 35-field baseline.
 New training uses `REQUIRE_MESH_CONNECTIVITY=True`: the first AP seeds the Mesh;
-every later AP must form at least one bidirectional SNR-qualified link to it.
+every later AP must join it and the complete weighted-SINR graph must remain connected.
 Training, validation, prediction and random baselines share the same action mask.
-The objective is:
-`0.20 coverage + 0.50 satisfaction + 0.20 load - 0.10 sum(H_t)`.
+Objective weights follow `config.py` and any explicit training sweep overrides;
+each run records the actual weights in its `config.json` snapshot.
 Connectivity remains a reported metric and an unchanged input feature, but earns
 no reward. A deployment with no feasible Mesh-connected cell fails explicitly.
 Each H_t protects previously associated positive-demand clients after actual

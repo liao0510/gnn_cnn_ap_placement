@@ -1,4 +1,4 @@
-"""Reference-SNR mesh, full-band strongest-SINR association and OFDMA."""
+"""Weighted-SINR Mesh and Access; association, MCS and OFDMA share one radio config."""
 import numpy as np
 import config_radio as radio
 from method.Cal_SNR import as_numpy, build_ap_mesh, inspect_client_links
@@ -12,9 +12,12 @@ def run_network_environment(ap_positions, client_positions, client_demands, rssi
     if len(client_positions) != len(client_demands):
         raise ValueError('Client positions and demands must align')
     maps = [as_numpy(signal) for signal in rssi_maps]
-    # Preserve the preexisting AP-AP reference-SNR values while access uses
-    # unfloored physical powers, including signals below -100 dBm.
-    mesh = build_ap_mesh(ap_positions, [np.clip(m, -100., -20.) for m in maps], cfg)
+    # Weighted Mesh interference must use physical powers: a display floor
+    # would invent interference from very weak, wall-blocked transmitters.
+    # Keep the exact historical reference-SNR path only at Mesh weight=0.
+    mesh_maps = (maps if cfg.mesh_interference_weight > 0 and cfg.mesh_use_physical_rssi
+                 else [np.clip(m, -100., -20.) for m in maps])
+    mesh = build_ap_mesh(ap_positions, mesh_maps, cfg)
     links, associated, sinrs = inspect_client_links(client_positions, ap_positions, maps,
                                                   mesh['in_mesh'], cfg)
     allocations, ap_resources = allocate_throughput(client_demands, associated, sinrs,
@@ -35,6 +38,7 @@ def run_network_environment(ap_positions, client_positions, client_demands, rssi
                'associated_clients': sum(ap >= 0 for ap in associated)}
     return dict(mesh, client_links=links, connected_AP=associated, connected_AP_SINR=sinrs,
                 access_interference_model=cfg.access_interference_model,
+                access_interference_weight=cfg.access_interference_weight,
                 client_capacities=[r['access_capacity_mbps'] for r in allocations],
                 allocation_results=allocations, ap_resources=ap_resources,
                 rate_reference_mbps=max(reference, 1.0),

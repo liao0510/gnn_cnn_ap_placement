@@ -18,7 +18,7 @@ from method.Graph_visualize import plot_training_history, plot_validation_histor
 from training_method.Experiment import create_run, project_path, save_model, save_best_model
 from training_method.Network_validation import prepare_validation, evaluate_validation, write_json
 from training_method.PPO import PPOUpdater, PPOTransition, validate_ppo_settings
-from training_method.Mesh_constraint import MeshPlacementConstraint, requires_mesh, connectivity_reward_weight
+from training_method.Mesh_constraint import MeshPlacementConstraint, requires_mesh, connectivity_reward_weight, validate_mesh_settings
 
 
 class APTrainer(PPOUpdater):
@@ -137,6 +137,7 @@ def run_training(map_dir=None, episodes=None, model_path=None, model_dir=None):
         raise ValueError(f'No floorplan JSON files in {map_dir}')
     files, validation_manifest = prepare_validation(files, settings)
     channel_cfg = radio.channel_config(radio_settings)
+    validate_mesh_settings(settings, channel_cfg)
     settings.update(MAP_DIR=str(map_dir), EPISODES=episodes,
                     MODEL_DIR=str(model_dir), MODEL_FILENAME=model_filename)
     run_dir = create_run(model_dir, settings['RUN_PREFIX'], model_filename, settings, radio_settings)
@@ -145,6 +146,8 @@ def run_training(map_dir=None, episodes=None, model_path=None, model_dir=None):
     print(f'Model: {settings["MODEL_MODULE"]} | {settings["MODEL_ARCHITECTURE"]}')
     print(f'Network variant: {settings["NETWORK_VARIANT"]} (widths saved in config.json)')
     print(f'State features: {settings["STATE_FEATURE_VERSION"]}')
+    print(f'Interference weights: Mesh={channel_cfg.mesh_interference_weight:g}, '
+          f'Access={channel_cfg.access_interference_weight:g}; Mesh metric={channel_cfg.mesh_link_metric}')
     legacy_margin = (f'+ {settings["SINR_MARGIN_REWARD_WEIGHT"]:g} SINR margin '
                      if settings['SINR_MARGIN_REWARD_WEIGHT'] else '')
     print(f'Objective: {settings["COVERAGE_REWARD_WEIGHT"]:g} coverage + '
@@ -397,12 +400,8 @@ def run_configured_training():
 if __name__ == '__main__':
     #mesh不同設定測試
     config.NETWORK_VARIANT = 'base'
-    radio.MESH_SNR_THRESHOLD_DB = 4
-    radio.CLIENT_SINR_THRESHOLD_DB = 4
-    run_configured_training()
-    config.COVERAGE_REWARD_WEIGHT = 0.2
-    config.THROUGHPUT_REWARD_WEIGHT = 0.6
-    config.LOAD_BALANCE_REWARD_WEIGHT = 0.2 
+    radio.MESH_SNR_THRESHOLD_DB = 0
+    radio.CLIENT_SINR_THRESHOLD_DB = 0
     run_configured_training()
     #不同參數量測試
     # config.NETWORK_VARIANT = 'wide'

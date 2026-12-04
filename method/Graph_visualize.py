@@ -1,4 +1,4 @@
-"""AP-AP reference SNR mesh, AP-client SINR and OFDMA results."""
+"""Weighted Mesh/Access SINR and OFDMA results, with historical SNR labels."""
 from pathlib import Path
 import numpy as np
 import matplotlib.pyplot as plt
@@ -76,6 +76,8 @@ def plot_prediction_results(walls, forbidden, rssi_map, report, output_dir=None,
     total_throughput = float(summary['total_throughput_mbps'])
     aggregate_ratio = total_throughput / demand if demand > 0 else 1.0
     header = [
+        f'Mesh {mesh_metric}: alpha={net.get("mesh_interference_weight", 0.):g}',
+        f'Access SINR: alpha={net.get("access_interference_weight", 1.):g}',
         'COVERAGE / THROUGHPUT',
         f'Coverage:                 {report["coverage"]:8.2%}',
         f'Load balance:             {balance:8.2%}',

@@ -12,9 +12,11 @@ ENVIRONMENT_VERSION = 'ap_mesh_access_weighted_sinr_ofdma_v3'
 # 'networks.transformer_network.network' : patch/node Transformer 比較模型
 MODEL_MODULE = 'networks.gnn_cnn_multiscale.network'  # GNN 格點特徵提早進入多尺度 CNN。
 TRAIN_MODEL_MODULES = ['networks.cnn_network.network',
+                       'networks.gnn_network.network',
                        'networks.gnn_cnn_multiscale.network',
                        'networks.gnn_cnn_bidirectional.network',
-                       'networks.gnn_cnn_relation_aggregation.network']
+                       'networks.gnn_cnn_relation_aggregation.network',
+                       'networks.transformer_network.network']
 # TRAIN_MODEL_MODULES = ['networks.cnn_network.network',
 #                        'networks.gnn_network.network',
 #                        'networks.gnn_cnn_multiscale.network',
@@ -119,7 +121,7 @@ BEST_MODEL_FILENAME = 'best_model.keras'
 #objective 權重設定
 COVERAGE_REWARD_WEIGHT = 0.2
 THROUGHPUT_REWARD_WEIGHT = 0.5
-REQUIRE_MESH_CONNECTIVITY = True  # 首顆AP為Mesh起點；後續位置必須至少有一條雙向SNR合格的Mesh邊。
+REQUIRE_MESH_CONNECTIVITY = True  # 首顆建立Mesh；後續須連入，且加入干擾後整張雙向SINR圖仍連通。
 CONNECTIVITY_REWARD_WEIGHT = 0.0  # Mesh改為硬性限制，不參與reward/objective；保留供舊快照相容。
 LOAD_BALANCE_REWARD_WEIGHT = 0.3  # 第四個正式 objective。
 LOAD_BALANCE_CLIENT_CAP = 2       # 每AP不扣分的正需求client人數；不限制實際關聯或修改RU排程。

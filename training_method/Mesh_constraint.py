@@ -1,4 +1,4 @@
-"""Action feasibility only: seed one AP, then join the existing SNR Mesh.
+"""Seed one AP, then maintain whole-graph weighted-SINR Mesh connectivity.
 
 No state features, access SINR, RU scheduling, or PPO math are changed here.
 Snapshots without REQUIRE_MESH_CONNECTIVITY retain their historical behavior.
@@ -19,6 +19,14 @@ def connectivity_reward_weight(settings):
     return 0.0 if requires_mesh(settings) else settings.get('CONNECTIVITY_REWARD_WEIGHT', 0.0)
 
 
+def validate_mesh_settings(settings, cfg):
+    if (requires_mesh(settings) and settings.get('AP_AMOUNT', 2) >= 3
+            and cfg.mesh_interference_weight * 10. ** (cfg.mesh_snr_threshold_db / 10.) >= 1.):
+        raise ValueError('Mesh SINR threshold/weight cannot support a connected graph of >=3 APs: '
+                         'MESH_INTERFERENCE_WEIGHT must be < 10**(-MESH_SNR_THRESHOLD_DB/10). '
+                         'Use the intended 4 dB experiment settings; the constraint is not relaxed.')
+
+
 class MeshPlacementConstraint:
     def __init__(self, settings, cfg, shape):
         self.enabled = requires_mesh(settings)
@@ -27,11 +35,7 @@ class MeshPlacementConstraint:
         self.reachable = np.zeros(self.shape, dtype=bool)
         self.ap_count = 0
         self.positions, self.forward_maps, self.reverse_maps = [], [], []
-        if (self.enabled and settings.get('AP_AMOUNT', 2) >= 3
-                and cfg.mesh_interference_weight * 10. ** (cfg.mesh_snr_threshold_db / 10.) >= 1.):
-            raise ValueError('Mesh SINR threshold/weight cannot support a connected graph of >=3 APs: '
-                             'MESH_INTERFERENCE_WEIGHT must be < 10**(-MESH_SNR_THRESHOLD_DB/10). '
-                             'Use the intended 4 dB experiment settings; the constraint is not relaxed.')
+        validate_mesh_settings(settings, cfg)
 
     def apply(self, base_mask):
         """The first AP is unrestricted; subsequent APs need >=1 Mesh edge."""
@@ -61,12 +65,15 @@ class MeshPlacementConstraint:
         self.ap_count += 1
         if not prepare_next:
             return
-        # Same clipped reference RSSI and two-way test as run_network_environment.
+        # Same physical/reference RSSI choice as run_network_environment.
         # Compute/cache one reverse map per placed AP; do not trial-place APs or
         # alter any AP-client interference, allocation, or observation features.
         reverse_map, _ = simulator.calculate_reverse_signal_map(position)
-        forward = np.clip(as_numpy(forward_map), -100., -20.)
-        reverse = np.clip(as_numpy(reverse_map), -100., -20.)
+        forward = as_numpy(forward_map)
+        reverse = as_numpy(reverse_map)
+        if self.cfg.mesh_interference_weight == 0 or not self.cfg.mesh_use_physical_rssi:
+            forward = np.clip(forward, -100., -20.)
+            reverse = np.clip(reverse, -100., -20.)
         if forward.shape != self.shape or reverse.shape != self.shape:
             raise ValueError('Mesh RSSI maps must match the placement map shape')
         if self.cfg.mesh_interference_weight > 0:

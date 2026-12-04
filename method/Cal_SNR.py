@@ -93,9 +93,9 @@ def build_ap_mesh(ap_positions, rssi_maps, cfg):
 def inspect_client_links(client_positions, ap_positions, rssi_maps, in_mesh, cfg):
     """Reevaluate every candidate after each placement using all deployed APs.
 
-    Each candidate is the desired transmitter; every OTHER AP is an always-on,
-    full-band co-channel interferer, including APs outside the serving mesh and
-    APs with no clients. Mesh membership controls association eligibility only.
+    Every OTHER AP contributes to raw interference, including idle/non-Mesh APs.
+    Multiply its linear power sum by the saved Access interference weight.
+    Mesh membership controls association eligibility only.
     Input powers are per-AP received dBm at the CLIENT, before display clipping.
     Sum other powers directly in float64 (never subtract desired from a rounded
     total, which loses weak interference next to a very strong desired signal).

@@ -1,6 +1,8 @@
 # 批次預測與隨機 AP 對照
 
-目前 client 關聯、MCS、throughput 與 client 圖表使用 SINR，AP-AP Mesh 仍使用 SNR。
+目前 AP–AP 與 AP–Client 都使用獨立加權 SINR，係數在 config_radio.py，皆預設 0.1667。
+每次放置後重算 Mesh 全圖連通性；係數為 0 時退化為 SNR。
+批次模型與 random 對照共用儲存快照中的係數；舊快照維持 Access=1、Mesh=0。
 需先訓練新環境模型；原有 SNR 結果保留。假設與欄位見 [SINR_MODEL.md](SINR_MODEL.md)。
 
 在此專案目錄執行：

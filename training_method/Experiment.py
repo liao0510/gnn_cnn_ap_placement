@@ -101,7 +101,8 @@ def validate_model_snapshot(snapshot, require_selected=True):
         import config_radio as radio
         saved_radio = snapshot.get('radio', {})
         if (saved_radio.get('ACCESS_INTERFERENCE_WEIGHT', 1.) != radio.ACCESS_INTERFERENCE_WEIGHT
-                or saved_radio.get('MESH_INTERFERENCE_WEIGHT', 0.) != radio.MESH_INTERFERENCE_WEIGHT):
+                or saved_radio.get('MESH_INTERFERENCE_WEIGHT', 0.) != radio.MESH_INTERFERENCE_WEIGHT
+                or saved_radio.get('MESH_USE_PHYSICAL_RSSI', False) != radio.MESH_USE_PHYSICAL_RSSI):
             raise ValueError('Model interference weights differ from current configuration; explicitly select a saved model or retrain.')
     spec = snapshot_spec(snapshot)
     validate_model_widths(spec['module'], snapshot_network_settings(snapshot))
