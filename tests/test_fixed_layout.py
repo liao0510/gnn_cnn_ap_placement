@@ -19,6 +19,12 @@ SPEC.loader.exec_module(demo)
 
 
 class FixedLayoutTests(unittest.TestCase):
+    def setUp(self):
+        # This fixture checks full interference, independent of live sweeps.
+        patcher = patch.object(radio, 'ACCESS_INTERFERENCE_WEIGHT', 1.)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_adding_AP_recomputes_existing_clients_and_matches_full_environment(self):
         calls = []
 

@@ -83,7 +83,8 @@ class MeshTests(unittest.TestCase):
     def test_satisfaction_drop_is_penalized(self):
         _, parts = calculate_reward(0.5, 0.5, [{'satisfaction_ratio': 0.5, 'demand_mbps': 100, 'ap': 0}], True,
                                      [{'satisfaction_ratio': 1.0, 'demand_mbps': 100, 'ap': 0}],
-                                     dict(config.reward_settings(), SINR_MARGIN_REWARD_WEIGHT=0., SINR_LOSS_REWARD_WEIGHT=0.))
+                                     dict(config.reward_settings(), SINR_MARGIN_REWARD_WEIGHT=0., SINR_LOSS_REWARD_WEIGHT=0.),
+                                     mesh_connectivity=1., prev_mesh_connectivity=1.)
         self.assertLess(parts['throughput'], 0)
 
     def connection_reward(self, rows):
@@ -92,7 +93,9 @@ class MeshTests(unittest.TestCase):
         previous = build_ap_mesh(positions[:-1], maps[:-1], self.cfg)
         current = build_ap_mesh(positions, maps, self.cfg)
         connected = new_ap_connected_to_mesh(current['mesh_adjacency'], previous['in_mesh'])
-        reward, parts = calculate_reward(0.5, 0.5, [], connected, [])
+        # Historical snapshots keep the original boolean join bonus.
+        settings = dict(config.reward_settings(), REWARD_OBJECTIVE_VERSION='legacy_final_objective')
+        reward, parts = calculate_reward(0.5, 0.5, [], connected, [], settings)
         self.assertEqual(reward, config.CONNECTIVITY_REWARD_WEIGHT * parts['connectivity'])
         return parts['connectivity'], current
 

@@ -191,7 +191,7 @@ class ValidationTests(unittest.TestCase):
             metrics = first[0]
             self.assertAlmostEqual(metrics['score'], .2 * metrics['coverage'] +
                                    .5 * metrics['mean_satisfaction']
-                                   + .2 * metrics['load_balance'] - .1 * metrics['sinr_loss_sum'])
+                                   + .1 * metrics['mesh_connectivity'] + .2 * metrics['load_balance'])
             for trial in first[1]:
                 self.assertAlmostEqual(trial['metrics']['sinr_loss_sum'],
                     sum(row['sinr_loss'] for row in trial['sinr_loss_history']))

@@ -44,10 +44,11 @@ class APTrainer(PPOUpdater):
         self.mac_efficiency=radio.MAC_EFFICIENCY
 
     def cal_reward(self, coverage, prev_coverage, allocation_results, new_ap_connected,
-                   prev_allocation_results):
+                   prev_allocation_results, *, mesh_connectivity=None, prev_mesh_connectivity=None):
         return calculate_reward(coverage, prev_coverage, allocation_results, new_ap_connected,
                                 prev_allocation_results,self.reward_settings,
-                                channel_cfg=self.channel_cfg,mac_efficiency=self.mac_efficiency)
+                                channel_cfg=self.channel_cfg,mac_efficiency=self.mac_efficiency,
+                                mesh_connectivity=mesh_connectivity, prev_mesh_connectivity=prev_mesh_connectivity)
 
     def sample_action(self, state, action_mask):
         """Capture the masked behavior-policy probability/value BEFORE placement."""
@@ -156,14 +157,19 @@ def run_training(map_dir=None, episodes=None, model_path=None, model_dir=None):
           f'{settings["LOAD_BALANCE_REWARD_WEIGHT"]:g} load balance '
           f'{legacy_margin}'
           f'- {settings["SINR_LOSS_REWARD_WEIGHT"]:g} cumulative placement SINR loss '
-          f'(client cap={settings["LOAD_BALANCE_CLIENT_CAP"]}, '
-          f'overload strength={settings.get("LOAD_BALANCE_OVERLOAD_STRENGTH")}, '
-          f'loss scale={settings["SINR_LOSS_SCALE_DB"]:g} dB)')
+          f'(loss scale={settings["SINR_LOSS_SCALE_DB"]:g} dB)')
+    if settings.get('LOAD_BALANCE_MODE') == 'resource_load':
+        print(f'Load balance: resource_load; rho=sum(demand/full-band capacity), '
+              f'threshold={settings["LOAD_BALANCE_RESOURCE_THRESHOLD"]:g}, '
+              f'kappa={settings["LOAD_BALANCE_RESOURCE_KAPPA"]:g}; L=A*max(0,1-kappa*E)')
+    else:
+        print(f'Load balance: client_count; cap={settings["LOAD_BALANCE_CLIENT_CAP"]}, '
+              f'overload strength={settings.get("LOAD_BALANCE_OVERLOAD_STRENGTH")}')
     print(f'PPO-Clip: rollout={settings["ROLLOUT_EPISODES"]} episodes, '
           f'mini-batch={settings["PPO_MINIBATCH_SIZE"]} transitions, epochs={settings["PPO_EPOCHS"]}, '
           f'microbatch={settings["TRAIN_MICROBATCH_SIZE"]} transitions')
     print('Mesh placement: ' + ('hard constraint (first AP seeds Mesh; later APs must join)'
-                               if hard_mesh else 'legacy soft connectivity reward'))
+                               if hard_mesh else 'isolated APs allowed; original bidirectional edge threshold retained'))
     print(f'Fixed validation: {settings["VALIDATION_EPISODES"]} scenarios, '
           f'{len(validation_manifest["validation_maps"])} maps; '
           f'{len(files)} training maps; scope={validation_manifest["scope"]}')
@@ -177,6 +183,7 @@ def run_training(map_dir=None, episodes=None, model_path=None, model_dir=None):
     print(f'Network parameters: {trainer.model.count_params():,}')
     keys = ('episode', 'total_loss', 'actor_loss', 'critic_loss', 'rewards', 'coverage',
             'coverage_gain', 'coverage_reward', 'throughput_reward', 'connectivity', 'mesh_connectivity',
+            'mesh_connectivity_gain', 'connectivity_reward',
             'mean_satisfaction', 'demand_met_ratio', 'total_throughput_mbps',
             'load_balance', 'load_balance_gain',
             'sinr_margin', 'sinr_margin_gain',
@@ -232,6 +239,7 @@ def run_training(map_dir=None, episodes=None, model_path=None, model_dir=None):
             position, old_log_probability, old_value = trainer.sample_action(state, action_mask)
             previous_coverage, previous_allocations = coverage, net['allocation_results']
             previous_in_mesh = net['in_mesh']
+            previous_mesh_connectivity = net['mesh_connectivity']
             aps.append(position)
             signal, _ = simulator.calculate_signal_map(position)
             maps.append(as_numpy(signal))
@@ -242,7 +250,9 @@ def run_training(map_dir=None, episodes=None, model_path=None, model_dir=None):
             total_rssi = mesh_rssi_map(maps, net['in_mesh'], walls.shape)
             coverage = coverage_score(total_rssi, radio_settings['COVERAGE_THRESHOLD_DBM'], coverage_mask)
             reward, parts = trainer.cal_reward(coverage, previous_coverage, net['allocation_results'],
-                                               new_ap_connected, previous_allocations)
+                                               new_ap_connected, previous_allocations,
+                                               mesh_connectivity=net['mesh_connectivity'],
+                                               prev_mesh_connectivity=previous_mesh_connectivity)
             sinr_loss_sum += parts['sinr_loss']
             next_state = build_state(walls, forbidden, aps, clients, demands, total_rssi,
                                      net, step + 1, settings['AP_AMOUNT'], settings['MAX_NODES'],
@@ -280,6 +290,8 @@ def run_training(map_dir=None, episodes=None, model_path=None, model_dir=None):
                                rewards=transition[2], coverage=cov, coverage_gain=parts['coverage_gain'],
                                coverage_reward=parts['coverage'], throughput_reward=parts['throughput'],
                                connectivity=parts['connectivity'], mesh_connectivity=mesh_connectivity,
+                               mesh_connectivity_gain=parts['mesh_connectivity_gain'],
+                               connectivity_reward=parts['connectivity_reward'],
                                load_balance=parts['load_balance_score'], load_balance_gain=parts['load_balance'],
                                sinr_margin=parts['sinr_margin_score'], sinr_margin_gain=parts['sinr_margin'],
                                sinr_loss=parts['sinr_loss'], sinr_loss_reward=parts['sinr_loss_reward'],
@@ -400,9 +412,20 @@ def run_configured_training():
 if __name__ == '__main__':
     #mesh不同設定測試
     config.NETWORK_VARIANT = 'base'
-    radio.MESH_SNR_THRESHOLD_DB = 0
-    radio.CLIENT_SINR_THRESHOLD_DB = 0
-    run_configured_training()
+    interference_weight = [0.1667,1]
+    kappa_list  = [0.2,0.4]
+    weight_list = [[.2,.6,.1,.1],[.1,.7,.1,.1]]
+    for i_w in interference_weight:
+        radio.ACCESS_INTERFERENCE_WEIGHT = i_w
+        for kappa in kappa_list:
+            config.LOAD_BALANCE_RESOURCE_KAPPA = kappa
+            for w in weight_list:
+                config.COVERAGE_REWARD_WEIGHT = w[0]
+                config.THROUGHPUT_REWARD_WEIGHT = w[1]
+                config.CONNECTIVITY_REWARD_WEIGHT = w[2]
+                config.LOAD_BALANCE_REWARD_WEIGHT = w[3]
+                run_configured_training()
+    
     #不同參數量測試
     # config.NETWORK_VARIANT = 'wide'
     # radio.MESH_SNR_THRESHOLD_DB = 4

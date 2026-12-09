@@ -69,9 +69,13 @@ def plot_prediction_results(walls, forbidden, rssi_map, report, output_dir=None,
     import matplotlib.patheffects as effects
     from matplotlib.lines import Line2D
     summary = net['network_summary']
-    from training_method.Load_balance import load_balance_score
-    balance = load_balance_score(net['allocation_results'], report.get('load_balance_client_cap', 2),
-                                 report.get('load_balance_overload_strength'))
+    from training_method.Load_balance import load_balance_from_settings
+    balance = load_balance_from_settings(net['allocation_results'], {
+        'LOAD_BALANCE_MODE': report.get('load_balance_mode', 'client_count'),
+        'LOAD_BALANCE_RESOURCE_KAPPA': report.get('load_balance_resource_kappa', .4),
+        'LOAD_BALANCE_RESOURCE_THRESHOLD': report.get('load_balance_resource_threshold', 1.),
+        'LOAD_BALANCE_CLIENT_CAP': report.get('load_balance_client_cap', 2),
+        'LOAD_BALANCE_OVERLOAD_STRENGTH': report.get('load_balance_overload_strength')})
     demand = float(sum(report['client_demands']))
     total_throughput = float(summary['total_throughput_mbps'])
     aggregate_ratio = total_throughput / demand if demand > 0 else 1.0

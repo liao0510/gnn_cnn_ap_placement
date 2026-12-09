@@ -1,19 +1,19 @@
-"""Coverage/satisfaction/load gains and SINR loss; Mesh joins stay diagnostic."""
+"""Weighted placement gains, including largest-component Mesh ratio gains."""
 import numpy as np
 import config
 import config_radio as radio
 from method.Cal_SNR import as_numpy
-from training_method.Load_balance import load_balance_score, validate_client_cap
+from training_method.Load_balance import load_balance_from_settings
 from training_method.Sinr_margin import sinr_margin_score, margin_parameters
 from training_method.Sinr_loss import placement_sinr_loss, loss_parameters
-from training_method.Mesh_constraint import connectivity_reward_weight
+from training_method.Mesh_constraint import connectivity_reward_weight, connectivity_reward_mode
 
 
 def new_ap_connected_to_mesh(mesh_adjacency, previous_in_mesh):
     """Whether the AP starts a mesh or links to the mesh BEFORE placement.
 
-    The first AP is a valid one-node mesh. New hard-Mesh runs use this only as
-    a diagnostic; historical soft-Mesh snapshots retain their original bonus.
+    The first AP is a valid one-node mesh. Hard-Mesh and ratio-objective runs use
+    this only as a diagnostic; historical soft-Mesh snapshots retain their bonus.
     Later APs must link to the previous serving mesh. Linking only to an isolated
     group earns none, even if that group becomes the new largest component.
     """
@@ -28,7 +28,8 @@ def new_ap_connected_to_mesh(mesh_adjacency, previous_in_mesh):
 
 
 def calculate_reward(coverage, prev_coverage, allocation_results, new_ap_connected,
-                     prev_allocation_results, reward_settings=None, *, channel_cfg=None, mac_efficiency=None):
+                     prev_allocation_results, reward_settings=None, *, channel_cfg=None, mac_efficiency=None,
+                     mesh_connectivity=None, prev_mesh_connectivity=None):
     if not isinstance(new_ap_connected, (bool, np.bool_)):
         raise ValueError('new_ap_connected must be a boolean, not a mesh connectivity ratio')
     settings = config.reward_settings(reward_settings)
@@ -42,7 +43,15 @@ def calculate_reward(coverage, prev_coverage, allocation_results, new_ap_connect
     cov = float(np.clip(coverage_gain / settings['COVERAGE_GAIN_SCALE'], -1, 1))
     thr = float(np.clip(throughput_gain / settings['THROUGHPUT_GAIN_SCALE'], -1, 1))
     conn = float(new_ap_connected)
-    cap = validate_client_cap(settings['LOAD_BALANCE_CLIENT_CAP'])
+    conn_weight = connectivity_reward_weight(settings)
+    ratio_mode = connectivity_reward_mode(settings) == 'largest_component_ratio_gain'
+    mesh_gain = 0.0
+    if mesh_connectivity is not None or prev_mesh_connectivity is not None or (ratio_mode and conn_weight):
+        for value in (mesh_connectivity, prev_mesh_connectivity):
+            if value is None or not np.isfinite(value) or not 0.0 <= value <= 1.0:
+                raise ValueError('Provide current and previous Mesh connectivity ratios in [0, 1]')
+        mesh_gain = float(mesh_connectivity - prev_mesh_connectivity)
+    conn_reward = conn_weight * (mesh_gain if ratio_mode else conn)
     weight = float(settings['LOAD_BALANCE_REWARD_WEIGHT'])
     if not np.isfinite(weight) or weight < 0:
         raise ValueError('LOAD_BALANCE_REWARD_WEIGHT must be finite and nonnegative')
@@ -51,7 +60,7 @@ def calculate_reward(coverage, prev_coverage, allocation_results, new_ap_connect
     def balance_for(rows):
         if not weight and any('ap' not in row or 'demand_mbps' not in row for row in rows):
             return 0.0
-        return load_balance_score(rows, cap, settings['LOAD_BALANCE_OVERLOAD_STRENGTH'])
+        return load_balance_from_settings(rows, settings)
     balance = balance_for(allocation_results)
     previous_balance = balance_for(prev_allocation_results)
     balance_gain = balance - previous_balance
@@ -74,12 +83,14 @@ def calculate_reward(coverage, prev_coverage, allocation_results, new_ap_connect
             dict(sinr_loss=0.0, protected_clients=0, disconnected_clients=0, clients=[]))
     reward = (settings['COVERAGE_REWARD_WEIGHT'] * cov
               + settings['THROUGHPUT_REWARD_WEIGHT'] * thr
-              + connectivity_reward_weight(settings) * conn
+              + conn_reward
               + weight * balance_gain + margin_weight * margin_gain
               - loss_weight * loss['sinr_loss'])
     return float(reward), {'coverage': cov, 'coverage_gain': coverage_gain,
                            'throughput': thr, 'throughput_gain': throughput_gain,
-                           'connectivity': conn, 'load_balance': balance_gain,
+                           'connectivity': conn, 'mesh_connectivity': mesh_connectivity,
+                           'mesh_connectivity_gain': mesh_gain, 'connectivity_reward': conn_reward,
+                           'load_balance': balance_gain,
                            'load_balance_score': balance, 'sinr_margin': margin_gain,
                            'sinr_margin_score': margin,
                            'sinr_loss': loss['sinr_loss'],

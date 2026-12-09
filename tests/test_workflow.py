@@ -83,6 +83,17 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(len(history['episode']), 6)
                 np.testing.assert_array_equal(history['connectivity'], [1] * 6)
                 np.testing.assert_array_equal(history['mesh_connectivity'], [1] * 6)
+                np.testing.assert_allclose(history['mesh_connectivity_gain'], [1., 0., 0.] * 2)
+                np.testing.assert_allclose(history['connectivity_reward'], [.1, 0., 0.] * 2)
+                snapshot = json.loads((model.parent / 'config.json').read_text(encoding='utf-8'))
+                manifest = json.loads((model.parent / 'validation_scenarios.json').read_text(encoding='utf-8'))
+                self.assertFalse(snapshot['training']['REQUIRE_MESH_CONNECTIVITY'])
+                self.assertFalse(manifest['require_mesh_connectivity'])
+                self.assertEqual(manifest['connectivity_reward'], 'largest_component_ratio_gain')
+                for key, weight in (('COVERAGE_REWARD_WEIGHT', .2), ('THROUGHPUT_REWARD_WEIGHT', .5),
+                                    ('CONNECTIVITY_REWARD_WEIGHT', .1), ('LOAD_BALANCE_REWARD_WEIGHT', .2)):
+                    self.assertEqual(snapshot['training'][key], weight)
+                    self.assertEqual(manifest['weights'][key], weight)
                 self.assertTrue(all(np.all(np.isfinite(value)) for value in history.values()))
                 self.assertTrue((model.parent / 'checkpoints' / 'episode_000001.keras').is_file())
                 self.assertTrue((model.parent / 'training_history.png').is_file())
@@ -99,6 +110,9 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual([row['new_ap_connected'] for row in report['history']],
                                  [True, True, True])
                 self.assertEqual([row['mesh_connectivity'] for row in report['history']], [1] * 3)
+                self.assertEqual(report['assumptions']['connectivity_reward'], 'largest_component_ratio_gain')
+                np.testing.assert_allclose([row['reward_parts']['connectivity_reward']
+                    for row in report['history']], [.1, 0., 0.])
                 self.assertEqual(len(report['network']['mesh_edges']), 3)
                 self.assertEqual(len(set(map(tuple, report['ap_positions'] + report['client_positions']))), 5)
                 self.assertTrue((root / 'prediction' / 'network_maps.png').is_file())

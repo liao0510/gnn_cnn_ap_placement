@@ -69,13 +69,15 @@ class DemandStateTests(unittest.TestCase):
         self.assertEqual(config.THROUGHPUT_GAIN_SCALE, 1.)
         reward, parts = calculate_reward(.8, .1, [{'satisfaction_ratio': .9, 'demand_mbps': 100, 'ap': 0}], True,
                                          [{'satisfaction_ratio': .2, 'demand_mbps': 100, 'ap': 0}],
-                                         dict(config.reward_settings(), SINR_MARGIN_REWARD_WEIGHT=0., SINR_LOSS_REWARD_WEIGHT=0.))
+                                         dict(config.reward_settings(), SINR_MARGIN_REWARD_WEIGHT=0., SINR_LOSS_REWARD_WEIGHT=0.),
+                                         mesh_connectivity=1., prev_mesh_connectivity=0.)
         self.assertAlmostEqual(parts['coverage'], .7)
         self.assertAlmostEqual(parts['throughput'], .7)
         self.assertAlmostEqual(reward, .2*.7 + config.THROUGHPUT_REWARD_WEIGHT*.7 + .1)
         _, drop = calculate_reward(.8, .8, [{'satisfaction_ratio': .4, 'demand_mbps': 100, 'ap': 0}], True,
                                    [{'satisfaction_ratio': .9, 'demand_mbps': 100, 'ap': 0}],
-                                   dict(config.reward_settings(), SINR_MARGIN_REWARD_WEIGHT=0., SINR_LOSS_REWARD_WEIGHT=0.))
+                                   dict(config.reward_settings(), SINR_MARGIN_REWARD_WEIGHT=0., SINR_LOSS_REWARD_WEIGHT=0.),
+                                   mesh_connectivity=1., prev_mesh_connectivity=1.)
         self.assertAlmostEqual(drop['throughput'], -.5)
 
 

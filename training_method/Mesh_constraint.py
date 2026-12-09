@@ -1,4 +1,4 @@
-"""Seed one AP, then maintain whole-graph weighted-SINR Mesh connectivity.
+"""Optional hard Mesh placement constraint and saved connectivity objective modes.
 
 No state features, access SINR, RU scheduling, or PPO math are changed here.
 Snapshots without REQUIRE_MESH_CONNECTIVITY retain their historical behavior.
@@ -17,6 +17,16 @@ def requires_mesh(settings):
 def connectivity_reward_weight(settings):
     """Connectivity is diagnostic, never an objective under the hard constraint."""
     return 0.0 if requires_mesh(settings) else settings.get('CONNECTIVITY_REWARD_WEIGHT', 0.0)
+
+
+def connectivity_reward_mode(settings):
+    """Keep historical checkpoint join bonuses separate from the ratio objective."""
+    if requires_mesh(settings):
+        return 'disabled_mesh_is_hard_constraint'
+    if settings.get('REWARD_OBJECTIVE_VERSION') in ('soft_mesh_ratio_coverage_throughput_load_v4',
+                                                 'soft_mesh_ratio_resource_load_v5'):
+        return 'largest_component_ratio_gain'
+    return 'first_ap_is_mesh_seed_else_join_previous_serving_mesh'
 
 
 def validate_mesh_settings(settings, cfg):

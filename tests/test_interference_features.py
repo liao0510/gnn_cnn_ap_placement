@@ -119,8 +119,9 @@ class InterferenceFeatureTests(unittest.TestCase):
         baseline = dict(settings, STATE_FEATURE_VERSION='sinr_margin_v4')
         self.assertEqual(config.reward_settings(settings), config.reward_settings(baseline))
         args = (.5, .4, net['allocation_results'], True, [])
-        self.assertEqual(calculate_reward(*args, reward_settings=config.reward_settings(settings), channel_cfg=cfg),
-                         calculate_reward(*args, reward_settings=config.reward_settings(baseline), channel_cfg=cfg))
+        ratios = dict(mesh_connectivity=net['mesh_connectivity'], prev_mesh_connectivity=0.)
+        self.assertEqual(calculate_reward(*args, reward_settings=config.reward_settings(settings), channel_cfg=cfg, **ratios),
+                         calculate_reward(*args, reward_settings=config.reward_settings(baseline), channel_cfg=cfg, **ratios))
 
     def test_version_dimensions_empty_populations_and_historic_layout_detection(self):
         self.assertEqual(state_spec(dict(config.snapshot(), STATE_FEATURE_VERSION=INTERFERENCE_STATE_VERSION))['node_features'], 36+64*10)

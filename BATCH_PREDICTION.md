@@ -36,8 +36,9 @@ python GNN_CNN_DRL_predict_batch.py
 模型訓練快照的無線參數與 OFDMA 配置。
 GNN＋CNN 使用現有單次 predict 的 sequential masked argmax。
 Random AP 是均勻隨機位置基準，不需要訓練；排除牆、禁止區、client 和已放 AP，
-並與模型共用快照中的 Mesh 限制。新訓練 `REQUIRE_MESH_CONNECTIVITY=True` 時，
-首顆 AP 自成 Mesh，後續 AP 只能在有合格雙向 SNR 邊的位置選取；沒有合法位置就報錯。
+並與模型共用快照中的 Mesh 限制。目前新訓練 `REQUIRE_MESH_CONNECTIVITY=False`，
+允許孤立AP；雙向13 dB SNR門檻仍決定實際Mesh edges，不補建不合格連線。
+歷史快照或明確啟用 `True` 時，首顆AP自成Mesh，後續須保持完整Mesh連通，沒有合法位置就報錯。
 明確選擇沒有此參數的舊模型時，兩組沿用當時不限制 Mesh 的規則。
 兩組最後都用相同環境計算服務 Mesh 與 client 分配。
 此批次程式一律隨機產生 client，不使用 config 的手動 `PREDICT_CLIENT_POSITIONS`。
@@ -68,7 +69,7 @@ Random AP 是均勻隨機位置基準，不需要訓練；排除牆、禁止區�
 - **Coverage**：服務 Mesh 覆蓋的非牆格子／全部非牆格子，與訓練一致。
 - **Mean satisfaction**：各 client 的 `min(throughput / demand, 1)` 平均；零需求視為達標。
 - **Clients meeting demand**：實際 throughput 完全滿足 demand 的 client 比例。
-- **Mesh connectivity**：最大 AP 連通群大小／全部 AP 數，不是 reward 的單步 `conn`。
+- **Mesh connectivity**：最大 AP 連通群大小／已部署 AP 數，零AP為0；新版單步reward使用此比例增量（權重0.1），`conn`仍為布林診斷。
 - **Fully connected mesh**：單次為 0 或 1；跨次平均就是完全連通成功率。
 - **Total throughput**：所有 client 實際交付 throughput 的總和，已套用 demand cap。
 - **5th-percentile throughput**：每次內 client throughput 的第 5 百分位，再跨次統計；包含未連線的 0。

@@ -1,6 +1,6 @@
 """Final-deployment metrics and paired, trial-level bootstrap summaries."""
 import numpy as np
-from training_method.Load_balance import load_balance_score
+from training_method.Load_balance import load_balance_from_settings
 from training_method.Sinr_margin import sinr_margin_score
 
 
@@ -49,8 +49,7 @@ def final_metrics(coverage, network, load_balance_cap=2, *, cfg=None, mac_effici
         'satisfaction_fairness': fairness,
         'associated_client_ratio': float(summary['associated_clients'] / len(rows)) if rows else None,
         'mesh_connected': float(network['mesh_connected']),
-        'load_balance': load_balance_score(rows, load_balance_cap,
-            (settings or {}).get('LOAD_BALANCE_OVERLOAD_STRENGTH')) if len(satisfaction) else None,
+        'load_balance': load_balance_from_settings(rows, settings, load_balance_cap) if len(satisfaction) else None,
         'sinr_margin': (sinr_margin_score(rows, cfg, mac_efficiency, settings)
                         if len(satisfaction) and all(all(key in row for key in
                             ('ap', 'ru_tones', 'time_fraction', 'sinr_db')) for row in rows) else None),

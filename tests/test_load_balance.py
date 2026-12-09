@@ -17,7 +17,8 @@ class LoadBalanceTests(unittest.TestCase):
         # Isolate fourth-objective tests; fifth-objective behavior has its own
         # tests with actual RU/SINR allocations rather than synthetic load rows.
         patcher = patch.multiple(config, SINR_MARGIN_REWARD_WEIGHT=0., SINR_LOSS_REWARD_WEIGHT=0.,
-                                 LOAD_BALANCE_OVERLOAD_STRENGTH=None,
+                                 CONNECTIVITY_REWARD_WEIGHT=0.,
+                                 LOAD_BALANCE_OVERLOAD_STRENGTH=None, LOAD_BALANCE_MODE='client_count',
                                  LOAD_BALANCE_REWARD_WEIGHT=.15, THROUGHPUT_REWARD_WEIGHT=.45)
         patcher.start()
         self.addCleanup(patcher.stop)

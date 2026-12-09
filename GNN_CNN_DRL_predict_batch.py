@@ -124,7 +124,7 @@ def run_batch_predictions():
             'coverage': 'covered non-wall cells / all non-wall cells, serving mesh only',
             'mean_satisfaction': 'mean min(actual throughput / demand, 1); zero-demand client = 1',
             'demand_met_ratio': 'fraction of clients whose actual throughput meets demand',
-            'mesh_connectivity': 'largest connected AP component size / all APs; not step conn reward',
+            'mesh_connectivity': 'largest connected AP component size / deployed APs; zero APs=0; v4 step reward uses ratio gain',
             'mesh_connected': '1 if all APs belong to a single component, else 0',
             'client_throughput_p05_mbps': '5th percentile within each trial, including unassociated zeros',
             'satisfaction_fairness': 'Jain index of achievement ratios for positive-demand clients; all-zero=0',

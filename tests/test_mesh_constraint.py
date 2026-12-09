@@ -8,6 +8,7 @@ import tensorflow as tf
 
 tf.config.set_visible_devices([], 'GPU')
 import config
+import config_radio as radio
 from config_radio import ChannelConfig
 from method.Cal_SNR import calculate_noise_dbm, build_ap_mesh
 from training_method.Mesh_constraint import MeshPlacementConstraint, requires_mesh
@@ -101,11 +102,12 @@ class MeshConstraintTests(unittest.TestCase):
         self.assertEqual(false_parts['connectivity'], 0.)
         metrics = dict(coverage=.8, mean_satisfaction=.6, load_balance=.7, sinr_loss_sum=.4)
         # No connectivity metric is even needed to evaluate the new objective.
-        self.assertAlmostEqual(validation_objective(metrics, settings), .2*.8+.5*.6+.2*.7-.1*.4)
+        self.assertAlmostEqual(validation_objective(metrics, settings), .2*.8+.5*.6+.2*.7)
 
     def test_legacy_snapshot_keeps_soft_behavior_and_original_bonus(self):
         settings = dict(config.reward_settings(), CONNECTIVITY_REWARD_WEIGHT=.1)
         settings.pop('REQUIRE_MESH_CONNECTIVITY')
+        settings.pop('REWARD_OBJECTIVE_VERSION')
         self.assertFalse(requires_mesh(settings))
         c = MeshPlacementConstraint(settings, ChannelConfig(), (1, 2))
         mask = np.array([[False, True]])
@@ -114,7 +116,7 @@ class MeshConstraintTests(unittest.TestCase):
         self.assertAlmostEqual(reward, .1)
         snapshot = dict(environment_version=config.ENVIRONMENT_VERSION,
             model_module=config.MODEL_MODULE, model_architecture=config.MODEL_ARCHITECTURE,
-            training=dict(config.snapshot(), REQUIRE_MESH_CONNECTIVITY=False))
+            training=dict(config.snapshot(), REQUIRE_MESH_CONNECTIVITY=True), radio=radio.snapshot())
         with self.assertRaisesRegex(ValueError, 'Mesh placement constraint'):
             validate_model_snapshot(snapshot)
         validate_model_snapshot(snapshot, require_selected=False)
@@ -126,7 +128,8 @@ class MeshConstraintTests(unittest.TestCase):
         maps = [np.full(walls.shape, -40.), np.full(walls.shape, -45.)]
         net = run_network_environment(aps, clients, demands, maps, cfg)
         settings = dict(config.snapshot(), MAX_NODES=8)
-        legacy = dict(settings, REQUIRE_MESH_CONNECTIVITY=False, CONNECTIVITY_REWARD_WEIGHT=.1)
+        legacy = dict(settings, REQUIRE_MESH_CONNECTIVITY=True, CONNECTIVITY_REWARD_WEIGHT=0.,
+                      REWARD_OBJECTIVE_VERSION='hard_mesh_coverage_throughput_load_sinr_loss_v3')
         def state(values):
             return build_state(walls, walls, aps, clients, demands, maps[0], net, 2, 5, 8,
                 feature_settings=values, grid_size_meters=.1, channel_cfg=cfg, mac_efficiency=.7)
@@ -137,7 +140,7 @@ class MeshConstraintTests(unittest.TestCase):
     def test_greedy_and_random_baseline_obey_same_hard_constraint(self):
         cfg = ChannelConfig(mesh_snr_threshold_db=13.)
         shape = (1, 9)
-        settings = dict(config.snapshot(), MAX_NODES=8)
+        settings = dict(config.snapshot(), MAX_NODES=8, REQUIRE_MESH_CONNECTIVITY=True)
         physical = dict(MAC_EFFICIENCY=.7, GRID_SIZE_METERS=.1, COVERAGE_THRESHOLD_DBM=-60.)
         calls = []
 

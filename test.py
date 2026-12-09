@@ -8,7 +8,7 @@ import config_radio as radio
 from method.Cal_average_gpu import Cal_db_gpu
 from method.Cal_SNR import as_numpy
 from method.Graph_visualize import plot_prediction_results
-from training_method.Load_balance import load_balance_score
+from training_method.Load_balance import load_balance_from_settings
 from training_method.Network_environment import run_network_environment
 from training_method.Network_reward import (mesh_rssi_map, coverage_score,
                                             calculate_reward, new_ap_connected_to_mesh)
@@ -135,6 +135,7 @@ def main(map_path=None, output_dir=None, show=SHOW_PLOTS, *, ap_positions=None,
           f'weights Mesh={cfg.mesh_interference_weight:g}, Access={cfg.access_interference_weight:g}')
     for step, position in enumerate(target_aps):
         previous_coverage, previous_allocations, previous_members = coverage, net['allocation_results'], net['in_mesh']
+        previous_mesh_connectivity = net['mesh_connectivity']
         aps.append(position)
         signal, _ = simulator.calculate_signal_map(position)
         maps.append(as_numpy(signal))
@@ -144,7 +145,9 @@ def main(map_path=None, output_dir=None, show=SHOW_PLOTS, *, ap_positions=None,
         joined = new_ap_connected_to_mesh(net['mesh_adjacency'], previous_members)
         reward, parts = calculate_reward(coverage, previous_coverage, net['allocation_results'], joined,
                                          previous_allocations, config.reward_settings(),
-                                         channel_cfg=cfg, mac_efficiency=radio_settings['MAC_EFFICIENCY'])
+                                         channel_cfg=cfg, mac_efficiency=radio_settings['MAC_EFFICIENCY'],
+                                         mesh_connectivity=net['mesh_connectivity'],
+                                         prev_mesh_connectivity=previous_mesh_connectivity)
         history.append(dict(step=step + 1, position=position, coverage=coverage,
                             mesh_connectivity=net['mesh_connectivity'], mesh_edge_count=len(net['mesh_edges']),
                             new_ap_connected=joined, reward=reward, reward_parts=parts,
@@ -175,10 +178,12 @@ def main(map_path=None, output_dir=None, show=SHOW_PLOTS, *, ap_positions=None,
         comparison_project=str(project_path) if project_path is not None else None,
         ap_positions=aps, client_positions=clients, client_demands=demands,
         initial_coverage=initial_coverage, coverage=coverage, coverage_threshold_dbm=threshold,
-        load_balance=load_balance_score(net['allocation_results'], settings['LOAD_BALANCE_CLIENT_CAP'],
-                                        settings.get('LOAD_BALANCE_OVERLOAD_STRENGTH')),
+        load_balance=load_balance_from_settings(net['allocation_results'], settings),
         load_balance_client_cap=settings['LOAD_BALANCE_CLIENT_CAP'],
         load_balance_overload_strength=settings.get('LOAD_BALANCE_OVERLOAD_STRENGTH'),
+        load_balance_mode=settings.get('LOAD_BALANCE_MODE', 'client_count'),
+        load_balance_resource_kappa=settings.get('LOAD_BALANCE_RESOURCE_KAPPA', .4),
+        load_balance_resource_threshold=settings.get('LOAD_BALANCE_RESOURCE_THRESHOLD', 1.),
         radio_config=radio_settings, history=history, network=net))
     output_dir = Path(TEST_OUTPUT_DIR if output_dir is None else output_dir)
     output_dir = output_dir if output_dir.is_absolute() else root / output_dir

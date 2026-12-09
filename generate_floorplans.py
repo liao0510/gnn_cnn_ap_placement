@@ -8,12 +8,12 @@ from pathlib import Path
 import numpy as np
 
 # ==================== 使用者設定 ====================
-MAP_WIDTH = 1000             # 地圖寬度（格）
-MAP_HEIGHT = 1000            # 地圖高度（格）
+MAP_WIDTH = 200             # 地圖寬度（格）
+MAP_HEIGHT = 200            # 地圖高度（格）
 NUM_SAMPLES = 10           # 生成地圖數量
-WALL_THICKNESS = 2          # 牆壁厚度（格）：外牆與內牆皆適用
+WALL_THICKNESS = 1          # 牆壁厚度（格）：外牆與內牆皆適用
 NUM_FORBIDDEN = 5           # 每張地圖的避免區數量
-JSON_SAVE_DIR = "./maps_1000_1000"     # JSON 儲存資料夾
+JSON_SAVE_DIR = "./maps_200_200_wall1"     # JSON 儲存資料夾
 JSON_FILE_NAME = "map"     # 檔名前綴，例如 house_0001.json
 RANDOM_SEED = 42            # None：每次生成不同結果
 

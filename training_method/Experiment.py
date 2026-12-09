@@ -110,6 +110,10 @@ def validate_model_snapshot(snapshot, require_selected=True):
     if require_selected and requires_mesh(snapshot.get('training')) != requires_mesh(config.snapshot()):
         raise ValueError('Model Mesh placement constraint differs from current REQUIRE_MESH_CONNECTIVITY; '
                          'retrain, or explicitly select a historical model to replay its saved rules.')
+    if (require_selected and snapshot.get('training', {}).get('REWARD_OBJECTIVE_VERSION')
+            != config.REWARD_OBJECTIVE_VERSION):
+        raise ValueError('Model reward objective differs from current REWARD_OBJECTIVE_VERSION; '
+                         'retrain, or explicitly select a historical model to replay its saved objective.')
     if require_selected and state['version'] != state_spec()['version']:
         raise ValueError('Model state feature version is incompatible with current STATE_FEATURE_VERSION; '
                          'select a matching version or retrain. Existing model files are retained.')

@@ -19,7 +19,8 @@ def row(client, sinr=None, ap=0, demand=100.):
 class SinrLossTests(unittest.TestCase):
     def settings(self, **changes):
         return dict(config.reward_settings(), COVERAGE_REWARD_WEIGHT=0., THROUGHPUT_REWARD_WEIGHT=0.,
-                    CONNECTIVITY_REWARD_WEIGHT=0., LOAD_BALANCE_REWARD_WEIGHT=0., **changes)
+                    CONNECTIVITY_REWARD_WEIGHT=0., LOAD_BALANCE_REWARD_WEIGHT=0.,
+                    SINR_LOSS_REWARD_WEIGHT=.1, **changes)
 
     def test_all_positive_client_denominator_clipping_disconnect_and_zero_demand(self):
         old=[row(0,25),row(1,25),row(2,25),row(3,None,-1),row(4,50,demand=0)]
@@ -99,7 +100,7 @@ class SinrLossTests(unittest.TestCase):
     def test_validation_uses_trajectory_sum_and_cost_comparison_is_lower_better(self):
         metrics=dict(coverage=.8,mean_satisfaction=.8,mesh_connectivity=1.,load_balance=.8,
                      sinr_margin=1.,sinr_loss_sum=1.2)
-        settings=config.reward_settings()
+        settings=dict(config.reward_settings(), SINR_LOSS_REWARD_WEIGHT=.1, CONNECTIVITY_REWARD_WEIGHT=0.)
         self.assertAlmostEqual(validation_objective(metrics,settings),.2*.8+.5*.8+.2*.8-.1*1.2)
         with self.assertRaises(ValueError):validation_objective(dict(metrics,sinr_loss_sum=None),settings)
         trials=[dict(gnn_cnn={'metrics':{key:(.2 if key=='sinr_loss_sum' else .8) for key,_,_ in ANALYSIS_METRICS}},

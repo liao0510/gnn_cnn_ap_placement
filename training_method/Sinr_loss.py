@@ -71,7 +71,7 @@ def placement_sinr_loss(previous, current, settings):
 
 
 def validation_objective(metrics, settings):
-    """Final benefits minus trajectory damage; hard Mesh is not an objective."""
+    """Final weighted metrics minus trajectory damage; includes soft Mesh ratio."""
     _, weight = loss_parameters(settings)
     loss = metrics.get('sinr_loss_sum')
     if weight and (loss is None or not math.isfinite(float(loss)) or loss < 0):

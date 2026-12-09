@@ -2,19 +2,20 @@
 import json
 import numpy as np
 import config_radio as radio
-from training_method.Load_balance import validate_client_cap, validate_overload_strength
+from training_method.Load_balance import validate_client_cap, validate_overload_strength, load_balance_parameters
 from training_method.Sinr_margin import margin_parameters
 from training_method.Sinr_loss import loss_parameters, validation_objective
 from method.Cal_average_gpu import Cal_db_gpu
 from training_method.Deployment import read_floorplan, evaluate_deployment
 from training_method.Experiment import project_path
-from training_method.Mesh_constraint import requires_mesh
+from training_method.Mesh_constraint import requires_mesh, connectivity_reward_mode
 
 
 def prepare_validation(files, settings):
     """Use a private RNG, so validation cannot consume training random draws."""
     validate_client_cap(settings.get('LOAD_BALANCE_CLIENT_CAP', 2))
     validate_overload_strength(settings.get('LOAD_BALANCE_OVERLOAD_STRENGTH'))
+    load_mode, load_kappa, load_threshold = load_balance_parameters(settings)
     margin_parameters(settings)
     scale, loss_weight = loss_parameters(settings)
     rng = np.random.default_rng(settings['VALIDATION_RANDOM_SEED'])
@@ -55,6 +56,8 @@ def prepare_validation(files, settings):
                 'weights': {key: settings[key] for key in (
                     'COVERAGE_REWARD_WEIGHT', 'THROUGHPUT_REWARD_WEIGHT')}}
     manifest['require_mesh_connectivity'] = requires_mesh(settings)
+    manifest['connectivity_reward'] = connectivity_reward_mode(settings)
+    manifest['mesh_connectivity_formula'] = 'largest connected AP component size / deployed APs; zero APs=0'
     if not requires_mesh(settings):
         manifest['weights']['CONNECTIVITY_REWARD_WEIGHT'] = settings.get('CONNECTIVITY_REWARD_WEIGHT', 0.0)
     manifest['weights']['LOAD_BALANCE_REWARD_WEIGHT'] = settings.get('LOAD_BALANCE_REWARD_WEIGHT', 0.0)
@@ -62,6 +65,10 @@ def prepare_validation(files, settings):
     manifest['load_balance_overload_strength'] = settings.get('LOAD_BALANCE_OVERLOAD_STRENGTH')
     manifest['load_balance_formula'] = ('association_ratio * max(0, 1 - 0.2 * strength * sum(max(n_i-cap,0)))'
         if settings.get('LOAD_BALANCE_OVERLOAD_STRENGTH') is not None else 'sum(min(n_i,cap))/positive_demand_clients')
+    manifest.update(load_balance_mode=load_mode, load_balance_resource_kappa=load_kappa,
+                    load_balance_resource_threshold=load_threshold)
+    if load_mode == 'resource_load':
+        manifest['load_balance_formula'] = 'A * max(0, 1 - kappa * sum(max(rho_i-threshold,0))); rho_i=sum(D_u/access_capacity_mbps)'
     manifest['weights']['SINR_MARGIN_REWARD_WEIGHT'] = settings.get('SINR_MARGIN_REWARD_WEIGHT', 0.0)
     manifest['sinr_margin_parameters'] = dict(zip(('target_db', 'deficit_scale_db', 'at_target_score'),
                                                  margin_parameters(settings)))

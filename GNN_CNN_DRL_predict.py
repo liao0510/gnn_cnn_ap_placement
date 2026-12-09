@@ -14,9 +14,9 @@ from networks.catalog import snapshot_spec
 from training_method.State_schema import state_spec
 from training_method.Network_policy import build_policy_model, masked_log_probabilities, placement_mask
 from training_method.Network_environment import run_network_environment
-from training_method.Mesh_constraint import MeshPlacementConstraint, requires_mesh
+from training_method.Mesh_constraint import MeshPlacementConstraint, requires_mesh, connectivity_reward_mode
 from training_method.Network_state import build_state
-from training_method.Load_balance import load_balance_score
+from training_method.Load_balance import load_balance_from_settings
 from training_method.Sinr_margin import sinr_margin_score, margin_rows
 from training_method.AP_context_features import ap_interference_harm
 from training_method.Network_reward import (mesh_rssi_map, coverage_score, calculate_reward,
@@ -116,6 +116,7 @@ def run_prediction(model_path=None):
         position = (index % width, index // width)
         previous_allocations, previous_coverage = net['allocation_results'], coverage
         previous_in_mesh = net['in_mesh']
+        previous_mesh_connectivity = net['mesh_connectivity']
         aps.append(position)
         signal, _ = simulator.calculate_signal_map(position)
         maps.append(as_numpy(signal))
@@ -126,7 +127,9 @@ def run_prediction(model_path=None):
         coverage = coverage_score(total, threshold, walls == 0)
         reward, parts = calculate_reward(coverage, previous_coverage, net['allocation_results'],
                                          new_ap_connected, previous_allocations, reward_settings,
-                                         channel_cfg=cfg, mac_efficiency=radio_settings['MAC_EFFICIENCY'])
+                                         channel_cfg=cfg, mac_efficiency=radio_settings['MAC_EFFICIENCY'],
+                                         mesh_connectivity=net['mesh_connectivity'],
+                                         prev_mesh_connectivity=previous_mesh_connectivity)
         history.append({'step': step + 1, 'position': position, 'coverage': coverage,
                         'mesh_connectivity': net['mesh_connectivity'],
                         'new_ap_connected': new_ap_connected,
@@ -150,9 +153,7 @@ def run_prediction(model_path=None):
                        'coverage_threshold_dbm': threshold, 'radio_config': radio_settings,
                        'assumptions': {'serving_mesh': 'largest_connected_component',
                                        'require_mesh_connectivity': requires_mesh(training_settings),
-                                       'connectivity_reward': ('disabled_mesh_is_hard_constraint'
-                                           if requires_mesh(training_settings) else
-                                           'first_ap_is_mesh_seed_else_join_previous_serving_mesh'),
+                                       'connectivity_reward': connectivity_reward_mode(training_settings),
                                        'mesh_link_metric': cfg.mesh_link_metric, 'access_link_metric': 'SINR',
                                        'mesh_noise_limited': cfg.mesh_interference_weight == 0,
                                        'mesh_interference_weight': cfg.mesh_interference_weight,
@@ -164,11 +165,12 @@ def run_prediction(model_path=None):
                                        'constant_power_spectral_density': True,
                                        'ofdma_scheduler': radio_settings['OFDMA_SCHEDULER'],
                                        'equal_ru_sizes': True, 'demand_reclaims_idle_rus': False},
-                       'load_balance': load_balance_score(
-                           net['allocation_results'], reward_settings['LOAD_BALANCE_CLIENT_CAP'],
-                           reward_settings['LOAD_BALANCE_OVERLOAD_STRENGTH']),
+                       'load_balance': load_balance_from_settings(net['allocation_results'], reward_settings),
                        'load_balance_client_cap': reward_settings['LOAD_BALANCE_CLIENT_CAP'],
                        'load_balance_overload_strength': reward_settings['LOAD_BALANCE_OVERLOAD_STRENGTH'],
+                       'load_balance_mode': reward_settings['LOAD_BALANCE_MODE'],
+                       'load_balance_resource_kappa': reward_settings['LOAD_BALANCE_RESOURCE_KAPPA'],
+                       'load_balance_resource_threshold': reward_settings['LOAD_BALANCE_RESOURCE_THRESHOLD'],
                        'sinr_margin': sinr_margin_score(net['allocation_results'], cfg,
                            radio_settings['MAC_EFFICIENCY'], reward_settings),
                        'client_margin_details': margin_rows(net['allocation_results'], cfg,

@@ -121,15 +121,18 @@ BEST_MODEL_FILENAME = 'best_model.keras'
 #objective 權重設定
 COVERAGE_REWARD_WEIGHT = 0.2
 THROUGHPUT_REWARD_WEIGHT = 0.5
-REQUIRE_MESH_CONNECTIVITY = True  # 首顆建立Mesh；後續須連入，且加入干擾後整張雙向SINR圖仍連通。
-CONNECTIVITY_REWARD_WEIGHT = 0.0  # Mesh改為硬性限制，不參與reward/objective；保留供舊快照相容。
-LOAD_BALANCE_REWARD_WEIGHT = 0.3  # 第四個正式 objective。
-LOAD_BALANCE_CLIENT_CAP = 2       # 每AP不扣分的正需求client人數；不限制實際關聯或修改RU排程。
-LOAD_BALANCE_OVERLOAD_STRENGTH = 2.0 # 每超過CAP一人，整體負載品質扣0.2×此值，最低0。
+REQUIRE_MESH_CONNECTIVITY = False  # 暫停硬性部署連通限制；允許孤立AP，Mesh edge仍須通過原雙向門檻。
+CONNECTIVITY_REWARD_WEIGHT = 0.1  # 最大連通群AP數 / 已部署AP數；單步reward使用比例增量，零AP為0。
+LOAD_BALANCE_REWARD_WEIGHT = 0.2  # 第四個正式 objective。
+LOAD_BALANCE_MODE = 'resource_load' # L=A*max(0,1-kappa*E)，A為正需求client連線比例。
+LOAD_BALANCE_RESOURCE_THRESHOLD = 1.0 # rho_i=sum(D_u/C_full_ui)；E=sum(max(rho_i-此值,0))。
+LOAD_BALANCE_RESOURCE_KAPPA = 0.4 # 直接乘E；吸收舊0.2*2.0係數，並非新舊分數等價。
+LOAD_BALANCE_CLIENT_CAP = 2       # 僅舊client_count模式使用；保留歷史模型重播。
+LOAD_BALANCE_OVERLOAD_STRENGTH = 2.0 # 僅舊client_count模式使用；新模式不讀此懲罰值。
                                    # L=正需求client連線率 × max(0,1-0.2×此值×所有AP超額人數總和)。
                                    # 全員連線且只有一AP超額1人：1→0.8、2→0.6；0只看連線率。
                                    # None：重跑舊 sum(min(n_i,CAP))/全部正需求client數 算法。
-REWARD_OBJECTIVE_VERSION = 'hard_mesh_coverage_throughput_load_sinr_loss_v3'
+REWARD_OBJECTIVE_VERSION = 'soft_mesh_ratio_resource_load_v5'
 SINR_LOSS_REWARD_WEIGHT = 0.00 # 新第五項：直接扣除每次放置的 H_t，不是 H_t 的增量。0 可消融。
 SINR_LOSS_SCALE_DB = 10.0      # B：既有正需求連線的 SINR 下降 / B，截斷至 [0,1]；斷線為1。
                              # H_t 以全部正需求client數為分母；重新關聯後比較實際服務SINR。
@@ -198,6 +201,9 @@ def reward_settings(settings=None):
     result['REQUIRE_MESH_CONNECTIVITY'] = settings.get('REQUIRE_MESH_CONNECTIVITY', False)
     result['LOAD_BALANCE_CLIENT_CAP'] = settings.get('LOAD_BALANCE_CLIENT_CAP', 2)
     result['LOAD_BALANCE_OVERLOAD_STRENGTH'] = settings.get('LOAD_BALANCE_OVERLOAD_STRENGTH')
+    result['LOAD_BALANCE_MODE'] = settings.get('LOAD_BALANCE_MODE', 'client_count')
+    result['LOAD_BALANCE_RESOURCE_KAPPA'] = settings.get('LOAD_BALANCE_RESOURCE_KAPPA', .4)
+    result['LOAD_BALANCE_RESOURCE_THRESHOLD'] = settings.get('LOAD_BALANCE_RESOURCE_THRESHOLD', 1.)
     result['SINR_MARGIN_REWARD_WEIGHT'] = settings.get('SINR_MARGIN_REWARD_WEIGHT', 0.0)
     result['SINR_LOSS_REWARD_WEIGHT'] = settings.get('SINR_LOSS_REWARD_WEIGHT', 0.0)
     result['SINR_LOSS_SCALE_DB'] = settings.get('SINR_LOSS_SCALE_DB', 10.0)

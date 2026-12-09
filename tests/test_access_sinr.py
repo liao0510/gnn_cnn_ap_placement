@@ -78,7 +78,8 @@ class AccessSINRTests(unittest.TestCase):
         self.assertEqual(three['connected_AP'], [-1])
         self.assertEqual(three['allocation_results'][0]['throughput_mbps'], 0.)
         _, parts = calculate_reward(1., 1., two['allocation_results'], True,
-                                    one['allocation_results'])
+                                    one['allocation_results'], mesh_connectivity=two['mesh_connectivity'],
+                                    prev_mesh_connectivity=one['mesh_connectivity'])
         self.assertLess(parts['throughput_gain'], 0.)
         walls = np.zeros((1, 8))
         state = build_state(walls, walls, [(0, 0), (1, 0)], [(7, 0)], [100.],
